@@ -10,7 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
@@ -53,8 +53,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val appTheme by preferenceManager.appTheme.collectAsState(initial = 0)
-            val dynamicColor by preferenceManager.dynamicColor.collectAsState(initial = true)
+            val appTheme by preferenceManager.appTheme.collectAsStateWithLifecycle(initialValue = 0)
+            val dynamicColor by preferenceManager.dynamicColor.collectAsStateWithLifecycle(initialValue = true)
 
             val darkTheme = when (appTheme) {
                 1 -> false // Light

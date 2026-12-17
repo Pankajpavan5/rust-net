@@ -78,8 +78,13 @@ class SpeedMonitorService : Service() {
     private var sessionMobileRxBytes = 0L
     private var sessionMobileTxBytes = 0L
 
-    // Base usage loaded from DB
-    private var baseUsage: UsageInfo? = null
+    // Base usage loaded from DB (primitives only; no UI/domain object graph)
+    private var hasBaseUsage = false
+    private var baseDate = ""
+    private var baseWifiRxBytes = 0L
+    private var baseWifiTxBytes = 0L
+    private var baseMobileRxBytes = 0L
+    private var baseMobileTxBytes = 0L
 
     // System Services
     private lateinit var notificationManager: NotificationManager
@@ -174,12 +179,12 @@ class SpeedMonitorService : Service() {
                     // 3. Create Live Usage Model
                     // Base + Session
                     val liveUsage = UsageInfo(
-                        date = baseUsage?.date ?: LocalDate.now()
+                        date = if (hasBaseUsage) baseDate else LocalDate.now()
                             .format(DateTimeFormatter.ofPattern("yyyy-MM-dd")),
-                        wifiRxBytes = (baseUsage?.wifiRxBytes ?: 0L) + sessionWifiRxBytes,
-                        wifiTxBytes = (baseUsage?.wifiTxBytes ?: 0L) + sessionWifiTxBytes,
-                        mobileRxBytes = (baseUsage?.mobileRxBytes ?: 0L) + sessionMobileRxBytes,
-                        mobileTxBytes = (baseUsage?.mobileTxBytes ?: 0L) + sessionMobileTxBytes
+                        wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
+                        wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
+                        mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
+                        mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
                     )
 
                     // 4. Update State Manager for Usage (Syncs UI)
@@ -231,10 +236,13 @@ class SpeedMonitorService : Service() {
 
     private suspend fun loadTodayUsage() {
         val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-        baseUsage = getDailyUsageUseCase.getByDate(todayStr) ?: UsageInfo(
-            date = todayStr,
-            wifiRxBytes = 0, wifiTxBytes = 0, mobileRxBytes = 0, mobileTxBytes = 0
-        )
+        val loaded = getDailyUsageUseCase.getByDate(todayStr)
+        baseDate = loaded?.date ?: todayStr
+        baseWifiRxBytes = loaded?.wifiRxBytes ?: 0L
+        baseWifiTxBytes = loaded?.wifiTxBytes ?: 0L
+        baseMobileRxBytes = loaded?.mobileRxBytes ?: 0L
+        baseMobileTxBytes = loaded?.mobileTxBytes ?: 0L
+        hasBaseUsage = true
         // Reset session counters on load/reload
         sessionRxBytes = 0L
         sessionTxBytes = 0L
@@ -245,24 +253,24 @@ class SpeedMonitorService : Service() {
     }
 
     private suspend fun saveCurrentUsage() {
-        // Do not save if baseUsage is not loaded yet
-        val currentBase = baseUsage ?: return
+        // Do not save if base usage is not loaded yet
+        if (!hasBaseUsage) return
 
         // Create current total model (Base + Session)
         // We do NOT reset session counters here to avoid race conditions with the collector
         val currentTotalUsage = UsageInfo(
-            date = currentBase.date,
-            wifiRxBytes = currentBase.wifiRxBytes + sessionWifiRxBytes,
-            wifiTxBytes = currentBase.wifiTxBytes + sessionWifiTxBytes,
-            mobileRxBytes = currentBase.mobileRxBytes + sessionMobileRxBytes,
-            mobileTxBytes = currentBase.mobileTxBytes + sessionMobileTxBytes
+            date = baseDate,
+            wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
+            wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
+            mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
+            mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
         )
 
         // Save to DB (Overwrite existing record for this date)
         saveUsageUseCase(currentTotalUsage)
 
-        // Note: We do NOT update baseUsage to currentTotalUsage and reset session.
-        // We keep baseUsage as the "snapshot at start" and session as "delta since start".
+        // Note: We do NOT update the base snapshot to currentTotalUsage and reset session.
+        // We keep the base snapshot at start and session as "delta since start".
         // This is thread-safe(r) because only the collector writes to session counters.
     }
 

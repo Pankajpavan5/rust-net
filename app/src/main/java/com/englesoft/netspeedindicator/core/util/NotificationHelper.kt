@@ -15,6 +15,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.IconCompat
 import com.englesoft.netspeedindicator.presentation.app.MainActivity
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.abs
 
 /**
  * Helper class for creating and managing notifications
@@ -30,6 +33,24 @@ object NotificationHelper {
     private fun getStatusTypeface(): Typeface {
         return cachedTypeface ?: Typeface.create("sans-serif-condensed", Typeface.BOLD)
             .also { cachedTypeface = it }
+    }
+
+    /**
+     * Status-bar icons are tiny. Keep one decimal under 10 ("4.2"), drop
+     * the fraction at 10 and above ("47.5" -> "48", HALF_UP like the
+     * formatter that produced the value) so 4+ character values fit.
+     */
+    internal fun formatStatusBarValue(value: String): String {
+        val parsed = value.toDoubleOrNull() ?: return value
+        if (!parsed.isFinite() || abs(parsed) < 10.0) return value
+        return BigDecimal(value).setScale(0, RoundingMode.HALF_UP).toPlainString()
+    }
+
+    /** Shrink text until it fits [maxWidth], never below [minTextSize]. */
+    private fun fitTextToWidth(paint: Paint, text: String, maxWidth: Float, minTextSize: Float = 24f) {
+        while (paint.measureText(text) > maxWidth && paint.textSize > minTextSize) {
+            paint.textSize = maxOf(minTextSize, paint.textSize * 0.9f)
+        }
     }
 
 
@@ -121,10 +142,11 @@ object NotificationHelper {
         val size = 96
         val bitmap = createBitmap(size, size)
         val canvas = Canvas(bitmap)
+        val iconValue = formatStatusBarValue(value)
 
         // Dynamic text size based on length
         // Balance: Value needs to be smaller to allow readable unit size
-        val baseTextSize = if (value.length >= 3 && !value.contains(".")) 62f else 72f
+        val baseTextSize = if (iconValue.length >= 3 && !iconValue.contains(".")) 62f else 72f
         val unitTextSize = 42f
 
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -143,9 +165,13 @@ object NotificationHelper {
             style = Paint.Style.FILL
         }
 
+        // Fit both lines inside the icon before measuring bounds.
+        fitTextToWidth(valuePaint, iconValue, size * 0.92f)
+        fitTextToWidth(unitPaint, unit, size * 0.92f)
+
         // 1. Get exact pixel-perfect boundaries
         val vBounds = Rect()
-        valuePaint.getTextBounds(value, 0, value.length, vBounds)
+        valuePaint.getTextBounds(iconValue, 0, iconValue.length, vBounds)
         val uBounds = Rect()
         unitPaint.getTextBounds(unit, 0, unit.length, uBounds)
 
@@ -165,7 +191,7 @@ object NotificationHelper {
         // 4. Draw Value
         // Align top of value to startY
         val valueBaseline = startY - vBounds.top
-        canvas.drawText(value, centerX, valueBaseline, valuePaint)
+        canvas.drawText(iconValue, centerX, valueBaseline, valuePaint)
 
         // 5. Draw Unit (Immediately below the value's bottom edge)
         val unitBaseline = valueBaseline + vBounds.bottom + spacing - uBounds.top

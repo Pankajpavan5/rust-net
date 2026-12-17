@@ -51,6 +51,18 @@ jobs:
           cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release
           ls -lh ../../app/src/main/jniLibs/arm64-v8a/
 
+      - name: Unit tests and debug APK (gate)
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-net-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
       - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

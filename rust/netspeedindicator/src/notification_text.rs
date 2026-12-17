@@ -122,6 +122,19 @@ pub fn icon_text<'a>(
     (speed_value.unwrap_or("0"), speed_unit.unwrap_or("KB/s"))
 }
 
+/// Status-bar icon value formatting (bugfix port): keep one decimal
+/// below 10 (`"4.2"`), drop the fraction at 10 and above with HALF_UP
+/// rounding (`"47.5"` -> `"48"`) so 4+ character values fit the icon.
+/// Non-numeric or non-finite text passes through unchanged.
+#[must_use]
+pub fn format_status_bar_value(value: &str) -> String {
+    let parsed: f64 = match value.parse::<f64>() {
+        Ok(parsed) if parsed.is_finite() && parsed.abs() >= 10.0 => parsed,
+        _ => return value.to_owned(),
+    };
+    format!("{}", parsed.round() as i64)
+}
+
 /// Status-icon bitmap edge length in pixels (`size = 96`).
 pub const STATUS_ICON_SIZE: f32 = 96.0;
 /// Vertical spacing between value and unit in the icon (`spacing = 4f`).
@@ -209,6 +222,28 @@ mod tests {
         assert_eq!(icon_text(None, None), ("0", "KB/s"));
         assert_eq!(icon_text(Some("2.0"), Some("MB/s")), ("2.0", "MB/s"));
         assert_eq!(icon_text(Some(""), Some("")), ("", ""));
+    }
+
+    #[test]
+    fn status_bar_value_keeps_decimal_below_10() {
+        assert_eq!(format_status_bar_value("4.2"), "4.2");
+        assert_eq!(format_status_bar_value("9.9"), "9.9");
+        assert_eq!(format_status_bar_value("0.0"), "0.0");
+        assert_eq!(format_status_bar_value("0"), "0");
+    }
+
+    #[test]
+    fn status_bar_value_drops_decimal_at_10_and_above() {
+        assert_eq!(format_status_bar_value("10.0"), "10");
+        assert_eq!(format_status_bar_value("47.4"), "47");
+        assert_eq!(format_status_bar_value("47.5"), "48");
+        assert_eq!(format_status_bar_value("128.9"), "129");
+    }
+
+    #[test]
+    fn status_bar_value_passes_non_numeric_through() {
+        assert_eq!(format_status_bar_value("abc"), "abc");
+        assert_eq!(format_status_bar_value(""), "");
     }
 
     #[test]

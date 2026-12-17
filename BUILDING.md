@@ -18,7 +18,9 @@
 Pushing to `main` runs `.github/workflows/build-apk.yml`: it installs
 Java 21, Android SDK 37 + NDK 28, Rust with the
 `aarch64-linux-android` target and cargo-ndk, runs the Rust host tests,
-builds `libnetspeed.so` into `app/src/main/jniLibs/arm64-v8a/`, decodes the
+builds `libnetspeed.so` into `app/src/main/jniLibs/arm64-v8a/`, then runs
+the Kotlin unit tests and `assembleDebug` as a gate (debug artifact
+`rust-net-debug-apk`), decodes the
 release keystore from the `KEYSTORE_BASE64`, `KEY_ALIAS`,
 `KEY_STORE_PASSWORD` and `KEY_PASSWORD` repo secrets, then runs
 `./gradlew assembleRelease` (R8 minify + resource shrink) and uploads

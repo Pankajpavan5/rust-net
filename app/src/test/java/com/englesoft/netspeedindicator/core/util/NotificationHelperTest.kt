@@ -112,6 +112,28 @@ class NotificationHelperTest {
 
         assertEquals(NotificationCompat.PRIORITY_LOW, notification.priority)
     }
+
+    @Test
+    fun `status bar value keeps decimal below 10`() {
+        assertEquals("4.2", NotificationHelper.formatStatusBarValue("4.2"))
+        assertEquals("9.9", NotificationHelper.formatStatusBarValue("9.9"))
+        assertEquals("0.0", NotificationHelper.formatStatusBarValue("0.0"))
+        assertEquals("0", NotificationHelper.formatStatusBarValue("0"))
+    }
+
+    @Test
+    fun `status bar value drops decimal at 10 and above`() {
+        assertEquals("10", NotificationHelper.formatStatusBarValue("10.0"))
+        assertEquals("47", NotificationHelper.formatStatusBarValue("47.4"))
+        assertEquals("48", NotificationHelper.formatStatusBarValue("47.5"))
+        assertEquals("129", NotificationHelper.formatStatusBarValue("128.9"))
+    }
+
+    @Test
+    fun `status bar value passes non numeric text through`() {
+        assertEquals("abc", NotificationHelper.formatStatusBarValue("abc"))
+        assertEquals("", NotificationHelper.formatStatusBarValue(""))
+    }
 }
 
 private fun assertTrue(condition: Boolean) {
