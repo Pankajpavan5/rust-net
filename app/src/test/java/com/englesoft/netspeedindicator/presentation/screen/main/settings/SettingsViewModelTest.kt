@@ -1,5 +1,6 @@
 package com.englesoft.netspeedindicator.presentation.screen.main.settings
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
@@ -87,7 +88,7 @@ class SettingsViewModelTest {
     fun `OnCheckForUpdates opens the GitHub releases page`() {
         viewModel.onEvent(SettingsUiEvent.OnCheckForUpdates)
 
-        val intent = Shadows.shadowOf(context).nextStartedActivity
+        val intent = Shadows.shadowOf(context as Application).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(
             "https://github.com/Pankajpavan5/rust-net/releases/latest",
