@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build mode"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - debug
+          - release
 
 jobs:
   build:
@@ -52,11 +62,13 @@ jobs:
           ls -lh ../../app/src/main/jniLibs/arm64-v8a/
 
       - name: Unit tests and debug APK (gate)
+        if: ${{ inputs.build_mode != 'release' }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
       - name: Upload debug APK
+        if: ${{ inputs.build_mode != 'release' }}
         uses: actions/upload-artifact@v4
         with:
           name: rust-net-debug-apk
@@ -64,6 +76,7 @@ jobs:
           if-no-files-found: error
 
       - name: Decode release keystore
+        if: ${{ inputs.build_mode != 'debug' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -84,11 +97,13 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release APK (R8)
+        if: ${{ inputs.build_mode != 'debug' }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
 
       - name: Upload release APK
+        if: ${{ inputs.build_mode != 'debug' }}
         uses: actions/upload-artifact@v4
         with:
           name: rust-net-release-apk
@@ -96,6 +111,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload R8 mapping
+        if: ${{ inputs.build_mode != 'debug' }}
         uses: actions/upload-artifact@v4
         with:
           name: rust-net-r8-mapping
