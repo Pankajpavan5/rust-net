@@ -44,12 +44,12 @@ jobs:
           cargo test --manifest-path rust/database-module/Cargo.toml
 
       - name: Build Rust .so for arm64-v8a
+        working-directory: rust/netspeedindicator-bridge
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
-          cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --release \
-            --manifest-path rust/netspeedindicator-bridge/Cargo.toml
-          ls -lh app/src/main/jniLibs/arm64-v8a/
+          cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release
+          ls -lh ../../app/src/main/jniLibs/arm64-v8a/
 
       - name: Build debug APK
         run: |
