@@ -1,6 +1,7 @@
 package com.englesoft.netspeedindicator.presentation.screen.main.settings
 
 import android.content.Context
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
@@ -14,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsViewModelTest {
@@ -23,10 +25,11 @@ class SettingsViewModelTest {
 
     private lateinit var preferenceManager: PreferenceManager
     private lateinit var viewModel: SettingsViewModel
+    private lateinit var context: Context
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        context = ApplicationProvider.getApplicationContext()
         preferenceManager = PreferenceManager(context)
         viewModel = SettingsViewModel(context, preferenceManager)
     }
@@ -78,5 +81,17 @@ class SettingsViewModelTest {
         assertTrue(viewModel.uiState.value.showUploadSpeed)
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun `OnCheckForUpdates opens the GitHub releases page`() {
+        viewModel.onEvent(SettingsUiEvent.OnCheckForUpdates)
+
+        val intent = Shadows.shadowOf(context).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(
+            "https://github.com/Pankajpavan5/rust-net/releases/latest",
+            intent.dataString
+        )
     }
 }

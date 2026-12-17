@@ -46,6 +46,8 @@
     <string name="disable_for_accurate_monitoring">Disable for accurate monitoring</string>
     <string name="auto_start">Auto Start</string>
     <string name="launch_on_device_boot">Launch on device boot</string>
+    <string name="check_for_updates">Check for Updates</string>
+    <string name="github_releases">Latest version on GitHub Releases</string>
     <string name="about">About</string>
     <string name="version_text">Version 2.4.0</string>
     <string name="designed_with_love">Designed with %1$s for SpeedMonitor\nBuild 2023.10.25</string>

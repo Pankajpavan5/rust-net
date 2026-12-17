@@ -5,9 +5,13 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -16,8 +20,10 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
 import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
+import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.usecase.GetCurrentSpeedUseCase
 import com.englesoft.netspeedindicator.domain.usecase.GetDailyUsageUseCase
@@ -65,7 +71,54 @@ class SpeedMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + Job())
     private var monitoringJob: Job? = null
-    private var periodicSaveJob: Job? = null
+    private var foregroundStarted = false
+    private var screenOn = true
+
+    // Screen off: stop TrafficStats polling entirely (job cancelled, not
+    // just ignored). Screen on / network back: restart, which reseeds the
+    // speed baseline and refreshes today's base from system stats.
+    // shortcut: status-bar visibility is not observable from a background
+    // service without an overlay window; upgrade only if that appears.
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    pauseMonitoring()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    resumeMonitoringIfForeground()
+                }
+            }
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            resumeMonitoringIfForeground()
+        }
+
+        override fun onLost(network: Network) {
+            // No network: idle. Drop the notification instead of updating a stale speed.
+            pauseMonitoring(removeNotification = true)
+        }
+    }
+
+    private fun pauseMonitoring(removeNotification: Boolean = false) {
+        monitoringJob?.cancel()
+        monitoringJob = null
+        trafficStateManager.updateSpeed(SpeedInfo())
+        if (removeNotification) {
+            notificationManager.cancel(NotificationHelper.NOTIFICATION_ID)
+        }
+    }
+
+    private fun resumeMonitoringIfForeground() {
+        if (foregroundStarted && screenOn && monitoringJob?.isActive != true) {
+            startMonitoring()
+        }
+    }
     private var showOnLockScreen = true
     private var showUploadSpeed = false
 
@@ -96,6 +149,16 @@ class SpeedMonitorService : Service() {
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         trafficStateManager.setServiceRunning(true)
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        connectivityManager.registerDefaultNetworkCallback(networkCallback)
 
         // Observe lock screen preference
         serviceScope.launch {
@@ -135,6 +198,8 @@ class SpeedMonitorService : Service() {
             startForeground(NotificationHelper.NOTIFICATION_ID, notification)
         }
 
+        foregroundStarted = true
+
         // Avoid resetting session/peak counters if monitoring is already active
         // (onStartCommand can fire again from a redundant startService() call, e.g. on Activity recreation)
         if (monitoringJob?.isActive != true) {
@@ -146,7 +211,6 @@ class SpeedMonitorService : Service() {
 
     private fun startMonitoring() {
         monitoringJob?.cancel()
-        periodicSaveJob?.cancel()
 
         monitoringJob = serviceScope.launch {
             // Load today's usage from DB
@@ -225,13 +289,10 @@ class SpeedMonitorService : Service() {
                     notificationManager.notify(NotificationHelper.NOTIFICATION_ID, notification)
                 }
         }
-
-        periodicSaveJob = serviceScope.launch {
-            while (true) {
-                delay(1 * 60 * 1000L)
-                saveCurrentUsage()
-            }
-        }
+        // No periodic Room writes: today's base refreshes from system
+        // stats on each start/resume, live delta stays in memory, and
+        // saveCurrentUsage() runs once from onDestroy. History loads
+        // also sync from NetworkStatsManager on demand.
     }
 
     private suspend fun loadTodayUsage() {
@@ -369,7 +430,17 @@ class SpeedMonitorService : Service() {
     override fun onDestroy() {
         super.onDestroy()
 
-        periodicSaveJob?.cancel()
+        foregroundStarted = false
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Not registered (onCreate did not finish); nothing to undo.
+        }
+        try {
+            connectivityManager.unregisterNetworkCallback(networkCallback)
+        } catch (_: IllegalArgumentException) {
+            // Not registered (onCreate did not finish); nothing to undo.
+        }
         monitoringJob?.cancel()
 
         kotlinx.coroutines.MainScope().launch {

@@ -68,6 +68,19 @@ class SettingsViewModel @Inject constructor(
             SettingsUiEvent.OnRequestUsagePermission -> PermissionUtils.openUsageAccessSettings(context)
             SettingsUiEvent.OnRequestBatteryOptimization -> requestDisableBatteryOptimization()
             SettingsUiEvent.OnRequestAutoStart -> AutoStartPermissionUtils.requestAutoStartPermission(context)
+            SettingsUiEvent.OnCheckForUpdates -> openReleasesPage()
+        }
+    }
+
+    private fun openReleasesPage() {
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            "https://github.com/Pankajpavan5/rust-net/releases/latest".toUri()
+        ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // No browser installed; nothing else sensible to do from here.
         }
     }
 

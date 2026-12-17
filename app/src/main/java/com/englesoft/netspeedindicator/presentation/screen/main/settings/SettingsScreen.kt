@@ -284,6 +284,25 @@ private fun SettingsScreenContent(
                             )
                         }
                     )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    GlassPanelItem(
+                        icon = Icons.Default.Refresh,
+                        iconTint = Color(0xFFA78BFA), // violet-400
+                        iconBgColor = Color(0xFF8B5CF6).copy(alpha = 0.2f),
+                        title = stringResource(R.string.check_for_updates),
+                        subtitle = stringResource(R.string.github_releases),
+                        onClick = { onEvent(SettingsUiEvent.OnCheckForUpdates) },
+                        trailingContent = {
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
                     if (uiState.isAutoStartAvailable) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),

@@ -9,4 +9,5 @@ sealed interface SettingsUiEvent {
     data object OnRequestUsagePermission : SettingsUiEvent
     data object OnRequestBatteryOptimization : SettingsUiEvent
     data object OnRequestAutoStart : SettingsUiEvent
+    data object OnCheckForUpdates : SettingsUiEvent
 }
