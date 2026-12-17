@@ -1,0 +1,46 @@
+# Building the APK
+
+## Structure
+
+- `app/` — Android app (Kotlin/Compose, from NetSpeedIndicator, MIT).
+  UI, foreground service, Room and Android framework code stay in Kotlin.
+- `rust/netspeedindicator/` — pure Rust core: formatting, speed math,
+  usage aggregation, preferences model, ViewModel state logic and seams.
+  See its `PORTING.md` for the per-file Kotlin→Rust mapping.
+- `rust/netspeedindicator-bridge/` — thin JNI crate (`libnetspeed.so`)
+  exposing core formatting functions to Kotlin `RustBridge`.
+  `SpeedMonitorService` formats notification strings through this bridge.
+- `rust/database-module/` — earlier standalone port of the Hilt
+  `DatabaseModule` provider logic.
+
+## GitHub Actions (recommended)
+
+Pushing to `main` runs `.github/workflows/build-apk.yml`: it installs
+Java 21, Android SDK 37 + NDK 28, Rust with the
+`aarch64-linux-android` target and cargo-ndk, runs the Rust host tests,
+builds `libnetspeed.so` into `app/src/main/jniLibs/arm64-v8a/`, then runs
+`./gradlew assembleDebug` and uploads `app-debug.apk` as the
+`rust-net-debug-apk` artifact.
+
+## Local build
+
+Requirements: JDK 21, Android SDK platform 37 + build-tools 37, Android
+NDK 28.x, Rust stable.
+
+```bash
+rustup target add aarch64-linux-android
+cargo install cargo-ndk
+
+cargo test --manifest-path rust/netspeedindicator-bridge/Cargo.toml
+
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --release \
+  --manifest-path rust/netspeedindicator-bridge/Cargo.toml
+
+chmod +x gradlew
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug APK is signed with the debug key and installs on arm64-v8a
+Android 28+ devices.

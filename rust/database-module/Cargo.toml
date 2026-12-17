@@ -1,0 +1,16 @@
+[package]
+name = "database-module"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Host-testable port of the Kotlin Hilt DatabaseModule providers"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[lib]
+name = "database_module"
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

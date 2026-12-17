@@ -1,0 +1,15 @@
+[package]
+name = "netspeedindicator-bridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "JNI bridge exposing the Rust NetSpeedIndicator core to Kotlin"
+license = "MIT"
+
+[lib]
+name = "netspeed"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+netspeedindicator = { path = "../netspeedindicator" }
+jni = "0.21"

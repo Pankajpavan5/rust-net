@@ -1,0 +1,16 @@
+[package]
+name = "netspeedindicator"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Host-testable Rust port of NetSpeedIndicator portable logic"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[lib]
+name = "netspeedindicator"
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
