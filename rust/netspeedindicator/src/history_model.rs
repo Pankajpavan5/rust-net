@@ -31,9 +31,14 @@ pub enum HistoryUiEvent {
 }
 
 /// Replaces or prepends the entry matching `live_usage.date`.
-/// The list is assumed date-descending (original doc rule).
+/// The list is assumed date-descending (original doc rule). A blank
+/// date (default usage before the service publishes today) is ignored,
+/// never prepended as an empty row.
 #[must_use]
 pub fn merge_live_usage(list: &[UsageInfo], live_usage: &UsageInfo) -> Vec<UsageInfo> {
+    if live_usage.date.trim().is_empty() {
+        return list.to_vec();
+    }
     match list.iter().position(|u| u.date == live_usage.date) {
         None => {
             let mut out = vec![live_usage.clone()];
@@ -326,14 +331,10 @@ mod tests {
         let state = model.ui_state();
         assert_eq!(state.selected_month_index, 0);
         assert!(!state.is_loading);
-        // Default live usage has empty date: prepended (merge quirk with
-        // an empty-date reading). The original ViewModel starts from a
-        // default UsageInfo too, but its collector only streams after
-        // the service publishes; init-load merges that same default,
-        // prepending a ""-dated row. Preserve by asserting size here
-        // through the explicit-calendar path below instead.
-        assert_eq!(state.daily_usage.len(), 16);
-        assert_eq!(state.daily_usage[0].date, "");
+        // Default live usage has a blank date and is ignored by the
+        // merge (fixed in Kotlin and Rust together), so the calendar
+        // keeps exactly its 15 rows with no empty-date row prepended.
+        assert_eq!(state.daily_usage.len(), 15);
     }
 
     #[test]
@@ -418,6 +419,9 @@ mod tests {
         let merged = merge_live_usage(&list, &absent);
         assert_eq!(merged.len(), 4);
         assert_eq!(merged[0].date, "2024-03-04");
+
+        let blank = UsageInfo::default();
+        assert_eq!(merge_live_usage(&list, &blank), list);
     }
 
     fn today() -> Date {

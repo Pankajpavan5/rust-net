@@ -6,6 +6,7 @@ import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.usecase.FakeUsageRepository
 import com.englesoft.netspeedindicator.domain.usecase.GetMonthlyUsageUseCase
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +39,7 @@ class HistoryViewModelTest {
     @Test
     fun `loads the current month on init`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertEquals(0, state.selectedMonthIndex)
@@ -50,8 +52,10 @@ class HistoryViewModelTest {
     @Test
     fun `OnSelectMonth switches to the requested month`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(HistoryUiEvent.OnSelectMonth(1))
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertEquals(1, state.selectedMonthIndex)
@@ -63,9 +67,11 @@ class HistoryViewModelTest {
     @Test
     fun `live usage overlays today's entry while viewing the current month`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         trafficStateManager.updateDailyUsage(UsageInfo(date = todayStr, wifiRxBytes = 12345L))
+        advanceUntilIdle()
 
         val today = viewModel.uiState.value.dailyUsage.first { it.date == todayStr }
         assertEquals(12345L, today.wifiRxBytes)
@@ -76,10 +82,13 @@ class HistoryViewModelTest {
     @Test
     fun `live usage does not overlay when viewing a different month`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
         viewModel.onEvent(HistoryUiEvent.OnSelectMonth(1))
+        advanceUntilIdle()
 
         val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         trafficStateManager.updateDailyUsage(UsageInfo(date = todayStr, wifiRxBytes = 999L))
+        advanceUntilIdle()
 
         assertFalse(viewModel.uiState.value.dailyUsage.any { it.date == todayStr })
 

@@ -6,6 +6,7 @@ import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +36,7 @@ class HomeViewModelTest {
     @Test
     fun `initial state is not running with no dialog shown`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertFalse(state.isServiceRunning)
@@ -47,11 +49,14 @@ class HomeViewModelTest {
     @Test
     fun `OnStopClick shows the dialog and OnDismissDialog hides it`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(HomeUiEvent.OnStopClick)
+        advanceUntilIdle()
         assertTrue(viewModel.uiState.value.showStopDialog)
 
         viewModel.onEvent(HomeUiEvent.OnDismissDialog)
+        advanceUntilIdle()
         assertFalse(viewModel.uiState.value.showStopDialog)
 
         collectJob.cancel()
@@ -60,9 +65,11 @@ class HomeViewModelTest {
     @Test
     fun `OnConfirmStop hides the dialog and requests an activity finish`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(HomeUiEvent.OnStopClick)
         viewModel.onEvent(HomeUiEvent.OnConfirmStop)
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertFalse(state.showStopDialog)
@@ -74,9 +81,11 @@ class HomeViewModelTest {
     @Test
     fun `OnActivityFinished clears the finish flag`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(HomeUiEvent.OnConfirmStop)
         viewModel.onEvent(HomeUiEvent.OnActivityFinished)
+        advanceUntilIdle()
 
         assertFalse(viewModel.uiState.value.shouldFinishActivity)
 
@@ -86,6 +95,7 @@ class HomeViewModelTest {
     @Test
     fun `service running and peak speed mirror TrafficStateManager`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         trafficStateManager.setServiceRunning(true)
         trafficStateManager.updateSpeed(
@@ -94,6 +104,7 @@ class HomeViewModelTest {
         trafficStateManager.updateSpeed(
             SpeedInfo(downloadBytesPerSecond = 200L, uploadBytesPerSecond = 50L, totalBytesPerSecond = 250L)
         )
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertTrue(state.isServiceRunning)

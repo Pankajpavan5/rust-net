@@ -90,8 +90,9 @@ class HistoryViewModel @Inject constructor(
         }
     }
 
-    /** [list] is assumed date-descending; replaces or prepends the entry matching [liveUsage]'s date. */
+    /** [list] is assumed date-descending; replaces or prepends the entry matching [liveUsage]'s date. Blank-date default usage (service has not published today yet) is ignored, never prepended as an empty row. */
     private fun mergeLiveUsage(list: List<UsageInfo>, liveUsage: UsageInfo): List<UsageInfo> {
+        if (liveUsage.date.isBlank()) return list
         val index = list.indexOfFirst { it.date == liveUsage.date }
         if (index == -1) return listOf(liveUsage) + list
         return list.toMutableList().apply { this[index] = liveUsage }

@@ -268,15 +268,15 @@ category assertions folded into the notification tests.
     `2024X01-…`; letter case folds).
 13. **`associateBy` last-duplicate-wins** in the month calendar.
 14. **`months_back <= 1` includes negatives** (future months), as written.
-15. **History init-merge prepends the default empty-date `UsageInfo`.**
+15. **History init-merge ignores the default empty-date `UsageInfo`.**
     `HistoryViewModel.init` merges `trafficStateManager.dailyUsage.value`
-    (initially `UsageInfo(date="")`) into the current-month calendar,
-    which prepends a `""`-dated row. **Flagged ambiguity:** the original
-    `HistoryViewModelTest.loads the current month on init` asserts
-    `dailyUsage.size == dayOfMonth`, which this code path contradicts
-    (size would be dayOfMonth+1) unless the merge never ran — the Rust
-    port preserves the merge-code behaviour and its test asserts the
-    prepend explicitly. Needs an original-author decision; not silently fixed.
+    (initially `UsageInfo(date="")`) into the current-month calendar.
+    That used to prepend a `""`-dated row, contradicting
+    `HistoryViewModelTest.loads the current month on init`
+    (`dailyUsage.size == dayOfMonth`). Fixed in Kotlin and Rust
+    together: blank-date live usage is ignored by the merge, so the
+    calendar keeps exactly its own rows and the test's expected size
+    holds.
 16. **Screen-label quirks:** the home gauge picks Upload on a tie
     (`>=` comparison) and its label truncates via `Float.toInt()`
     (`33.9%` → `"33%"`); the history range label is `""` on any parse
