@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JNI bridge: the Rust .so exports symbols named
+# Java_com_englesoft_netspeedindicator_core_util_RustBridge_*. R8 must not
+# rename this class or its native methods, or JNI lookup fails at runtime.
+-keep class com.englesoft.netspeedindicator.core.util.RustBridge { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

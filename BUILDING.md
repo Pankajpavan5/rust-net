@@ -18,9 +18,13 @@
 Pushing to `main` runs `.github/workflows/build-apk.yml`: it installs
 Java 21, Android SDK 37 + NDK 28, Rust with the
 `aarch64-linux-android` target and cargo-ndk, runs the Rust host tests,
-builds `libnetspeed.so` into `app/src/main/jniLibs/arm64-v8a/`, then runs
-`./gradlew assembleDebug` and uploads `app-debug.apk` as the
-`rust-net-debug-apk` artifact.
+builds `libnetspeed.so` into `app/src/main/jniLibs/arm64-v8a/`, decodes the
+release keystore from the `KEYSTORE_BASE64`, `KEY_ALIAS`,
+`KEY_STORE_PASSWORD` and `KEY_PASSWORD` repo secrets, then runs
+`./gradlew assembleRelease` (R8 minify + resource shrink) and uploads
+`app-release.apk` as the `rust-net-release-apk` artifact, plus the R8
+mapping file as `rust-net-r8-mapping` (keep it with the release: stack
+traces from that build are only readable through it).
 
 ## Local build
 
@@ -42,5 +46,9 @@ chmod +x gradlew
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug APK is signed with the debug key and installs on arm64-v8a
-Android 28+ devices.
+For a signed release build (R8), set `RELEASE_STORE_FILE`,
+`RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`
+in the environment, then run `./gradlew assembleRelease`
+(APK: `app/build/outputs/apk/release/app-release.apk`). Without them the
+release APK is unsigned. The debug APK is signed with the debug key and
+installs on arm64-v8a Android 28+ devices.
