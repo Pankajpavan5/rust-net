@@ -26,9 +26,10 @@ class SpeedDataSource @Inject constructor() {
             val currentTxBytes = TrafficStats.getTotalTxBytes()
             val currentTimestamp = System.currentTimeMillis()
             
-            // Calculate delta
-            var rxDelta = currentRxBytes - lastRxBytes
-            var txDelta = currentTxBytes - lastTxBytes
+            // Calculate delta; TrafficStats UNSUPPORTED is -1, so a -1 -> valid
+            // transition must not count the whole boot total as one second.
+            var rxDelta = if (lastRxBytes < 0 || currentRxBytes < 0) 0 else currentRxBytes - lastRxBytes
+            var txDelta = if (lastTxBytes < 0 || currentTxBytes < 0) 0 else currentTxBytes - lastTxBytes
             val timeDelta = currentTimestamp - lastTimestamp
             
             // Handle counter reset (e.g., reboot or overflow)

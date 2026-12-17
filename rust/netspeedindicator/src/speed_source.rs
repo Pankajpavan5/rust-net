@@ -6,6 +6,8 @@
 //! construct it with the baseline sample, then feed each new sample.
 //!
 //! Preserved quirks:
+//! - Unsupported counters (`-1`): delta is 0, so a `-1` -> valid
+//!   transition does not count the boot total as one interval.
 //! - Counter reset (negative delta after reboot/overflow): the delta
 //!   is replaced by the current counter value itself.
 //! - Non-positive time delta yields 0 bytes/s for that sample.
@@ -54,8 +56,16 @@ impl SpeedCalculator {
     /// Feeds one counter sample; returns `(download, upload)` bytes/sec.
     /// The baseline advances to this sample, exactly as the original loop.
     pub fn on_sample(&mut self, rx_bytes: i64, tx_bytes: i64, timestamp_ms: i64) -> (i64, i64) {
-        let mut rx_delta = rx_bytes.wrapping_sub(self.last_rx_bytes);
-        let mut tx_delta = tx_bytes.wrapping_sub(self.last_tx_bytes);
+        let mut rx_delta = if self.last_rx_bytes < 0 || rx_bytes < 0 {
+            0
+        } else {
+            rx_bytes.wrapping_sub(self.last_rx_bytes)
+        };
+        let mut tx_delta = if self.last_tx_bytes < 0 || tx_bytes < 0 {
+            0
+        } else {
+            tx_bytes.wrapping_sub(self.last_tx_bytes)
+        };
         let time_delta = timestamp_ms.wrapping_sub(self.last_timestamp_ms);
 
         if rx_delta < 0 {
@@ -127,6 +137,13 @@ mod tests {
         // delta = current (-1); rate truncates negative, clamped to 0.
         let mut calc = SpeedCalculator::new(1_000, 1_000, 0);
         assert_eq!(calc.on_sample(-1, -1, 1_000), (0, 0));
+    }
+
+    #[test]
+    fn unsupported_seed_to_valid_counters_has_no_boot_total_spike() {
+        let mut calc = SpeedCalculator::new(-1, -1, 0);
+        assert_eq!(calc.on_sample(1_000_000, 500_000, 1_000), (0, 0));
+        assert_eq!(calc.on_sample(1_001_000, 501_000, 2_000), (1000, 1000));
     }
 
     #[test]

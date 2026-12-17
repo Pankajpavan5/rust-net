@@ -17,7 +17,6 @@ import androidx.core.graphics.drawable.IconCompat
 import com.englesoft.netspeedindicator.presentation.app.MainActivity
 import java.math.BigDecimal
 import java.math.RoundingMode
-import kotlin.math.abs
 
 /**
  * Helper class for creating and managing notifications
@@ -41,9 +40,11 @@ object NotificationHelper {
      * formatter that produced the value) so 4+ character values fit.
      */
     internal fun formatStatusBarValue(value: String): String {
-        val parsed = value.toDoubleOrNull() ?: return value
-        if (!parsed.isFinite() || abs(parsed) < 10.0) return value
-        return BigDecimal(value).setScale(0, RoundingMode.HALF_UP).toPlainString()
+        // Single BigDecimal parse: toDoubleOrNull accepts "47.5f"/padded forms
+        // that BigDecimal(String) rejects, which used to crash here.
+        val parsed = value.toBigDecimalOrNull() ?: return value
+        if (parsed.abs() < BigDecimal.TEN) return value
+        return parsed.setScale(0, RoundingMode.HALF_UP).toPlainString()
     }
 
     /** Shrink text until it fits [maxWidth], never below [minTextSize]. */

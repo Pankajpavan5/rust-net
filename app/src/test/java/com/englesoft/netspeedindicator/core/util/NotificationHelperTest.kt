@@ -127,12 +127,19 @@ class NotificationHelperTest {
         assertEquals("47", NotificationHelper.formatStatusBarValue("47.4"))
         assertEquals("48", NotificationHelper.formatStatusBarValue("47.5"))
         assertEquals("129", NotificationHelper.formatStatusBarValue("128.9"))
+        assertEquals("-48", NotificationHelper.formatStatusBarValue("-47.5"))
+        assertEquals("1000", NotificationHelper.formatStatusBarValue("1e3"))
     }
 
     @Test
     fun `status bar value passes non numeric text through`() {
         assertEquals("abc", NotificationHelper.formatStatusBarValue("abc"))
         assertEquals("", NotificationHelper.formatStatusBarValue(""))
+        // Double.parseDouble would accept these; BigDecimal must pass them through, not crash.
+        assertEquals("47.5f", NotificationHelper.formatStatusBarValue("47.5f"))
+        assertEquals(" 47.5 ", NotificationHelper.formatStatusBarValue(" 47.5 "))
+        assertEquals("NaN", NotificationHelper.formatStatusBarValue("NaN"))
+        assertEquals("Infinity", NotificationHelper.formatStatusBarValue("Infinity"))
     }
 }
 

@@ -132,7 +132,7 @@ pub fn format_status_bar_value(value: &str) -> String {
         Ok(parsed) if parsed.is_finite() && parsed.abs() >= 10.0 => parsed,
         _ => return value.to_owned(),
     };
-    format!("{}", parsed.round() as i64)
+    format!("{:.0}", parsed.round())
 }
 
 /// Status-icon bitmap edge length in pixels (`size = 96`).
@@ -238,6 +238,13 @@ mod tests {
         assert_eq!(format_status_bar_value("47.4"), "47");
         assert_eq!(format_status_bar_value("47.5"), "48");
         assert_eq!(format_status_bar_value("128.9"), "129");
+        assert_eq!(format_status_bar_value("-47.5"), "-48");
+        assert_eq!(format_status_bar_value("1e3"), "1000");
+        // Beyond i64 range: formatting the rounded f64 must not saturate to i64::MAX.
+        assert_eq!(
+            format_status_bar_value("100000000000000000000"),
+            "100000000000000000000"
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -39,6 +40,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -100,8 +102,11 @@ class SpeedMonitorService : Service() {
         }
 
         override fun onLost(network: Network) {
-            // No network: idle. Drop the notification instead of updating a stale speed.
-            pauseMonitoring(removeNotification = true)
+            // Default-network handover fires onAvailable(new) then onLost(old)
+            // while still connected; only go idle when no default network remains.
+            if (connectivityManager.activeNetwork == null) {
+                pauseMonitoring(removeNotification = true)
+            }
         }
     }
 
@@ -109,8 +114,24 @@ class SpeedMonitorService : Service() {
         monitoringJob?.cancel()
         monitoringJob = null
         trafficStateManager.updateSpeed(SpeedInfo())
+        // Last reliable persistence point before likely LMK; snapshot now so a
+        // fast resume cannot reset it (loadTodayUsage also saves before reset).
+        val snapshot = currentUsageSnapshot()
+        snapshot?.let { serviceScope.launch { saveUsageUseCase(it) } }
         if (removeNotification) {
-            notificationManager.cancel(NotificationHelper.NOTIFICATION_ID)
+            // A foreground service's notification must stay posted while foreground;
+            // show idle zeros instead of cancelling it.
+            val mobileTotal = (snapshot?.mobileRxBytes ?: 0L) + (snapshot?.mobileTxBytes ?: 0L)
+            val wifiTotal = (snapshot?.wifiRxBytes ?: 0L) + (snapshot?.wifiTxBytes ?: 0L)
+            notificationManager.notify(
+                NotificationHelper.NOTIFICATION_ID,
+                NotificationHelper.buildNotification(
+                    this, "0 B/s", null, "0 B/s",
+                    RustBridge.formatBytes(mobileTotal),
+                    RustBridge.formatBytes(wifiTotal),
+                    "", "0"
+                )
+            )
         }
     }
 
@@ -149,6 +170,9 @@ class SpeedMonitorService : Service() {
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         trafficStateManager.setServiceRunning(true)
+        // Service may start (boot/restart) while screen is already off and
+        // never receive ACTION_SCREEN_OFF; sync initial state instead.
+        screenOn = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
@@ -202,7 +226,8 @@ class SpeedMonitorService : Service() {
 
         // Avoid resetting session/peak counters if monitoring is already active
         // (onStartCommand can fire again from a redundant startService() call, e.g. on Activity recreation)
-        if (monitoringJob?.isActive != true) {
+        // Respect idle gates: screen-off or no-network starts resume via receiver/callback.
+        if (screenOn && connectivityManager.activeNetwork != null && monitoringJob?.isActive != true) {
             startMonitoring()
         }
 
@@ -224,6 +249,14 @@ class SpeedMonitorService : Service() {
                 .collect { speed ->
                     // 1. Update State Manager for Speed
                     trafficStateManager.updateSpeed(speed)
+
+                    // Date rolled over while running: loadTodayUsage persists
+                    // yesterday's base+session, then loads today's base.
+                    val todayStr = LocalDate.now()
+                        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                    if (hasBaseUsage && todayStr != baseDate) {
+                        loadTodayUsage()
+                    }
 
                     // 2. Attribute usage to network type
                     val isWifi = isWifiConnected()
@@ -296,6 +329,9 @@ class SpeedMonitorService : Service() {
     }
 
     private suspend fun loadTodayUsage() {
+        // Persist delta since last load before the session reset below; without
+        // usage permission Room is the only source, so resumes would discard it.
+        saveCurrentUsage()
         val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         val loaded = getDailyUsageUseCase.getByDate(todayStr)
         baseDate = loaded?.date ?: todayStr
@@ -313,22 +349,24 @@ class SpeedMonitorService : Service() {
         sessionMobileTxBytes = 0L
     }
 
-    private suspend fun saveCurrentUsage() {
+    private fun currentUsageSnapshot(): UsageInfo? {
         // Do not save if base usage is not loaded yet
-        if (!hasBaseUsage) return
+        if (!hasBaseUsage) return null
 
         // Create current total model (Base + Session)
-        // We do NOT reset session counters here to avoid race conditions with the collector
-        val currentTotalUsage = UsageInfo(
+        return UsageInfo(
             date = baseDate,
             wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
             wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
             mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
             mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
         )
+    }
 
+    private suspend fun saveCurrentUsage() {
+        // We do NOT reset session counters here to avoid race conditions with the collector
         // Save to DB (Overwrite existing record for this date)
-        saveUsageUseCase(currentTotalUsage)
+        currentUsageSnapshot()?.let { saveUsageUseCase(it) }
 
         // Note: We do NOT update the base snapshot to currentTotalUsage and reset session.
         // We keep the base snapshot at start and session as "delta since start".
@@ -443,7 +481,9 @@ class SpeedMonitorService : Service() {
         }
         monitoringJob?.cancel()
 
-        kotlinx.coroutines.MainScope().launch {
+        // Final save must finish before teardown; a detached launch races process exit.
+        runBlocking {
+            monitoringJob?.join()
             saveCurrentUsage()
             trafficStateManager.setServiceRunning(false)
         }

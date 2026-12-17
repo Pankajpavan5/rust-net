@@ -93,5 +93,7 @@ class SettingsViewModelTest {
             "https://github.com/Pankajpavan5/rust-net/releases/latest",
             intent.dataString
         )
+        // Context is the application context; without NEW_TASK this crashes on device.
+        assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 }
