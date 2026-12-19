@@ -63,9 +63,20 @@ jobs:
 
       - name: Unit tests and debug APK (gate)
         if: ${{ inputs.build_mode != 'release' }}
+        timeout-minutes: 25
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          cat > "$RUNNER_TEMP/test-logging.gradle" <<'EOF'
+          allprojects {
+            tasks.withType(Test).configureEach {
+              testLogging {
+                events "started", "passed", "failed"
+                showStandardStreams = true
+              }
+            }
+          }
+          EOF
+          ./gradlew -I "$RUNNER_TEMP/test-logging.gradle" testDebugUnitTest assembleDebug --stacktrace --console=plain
 
       - name: Upload debug APK
         if: ${{ inputs.build_mode != 'release' }}
