@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,6 +24,14 @@ class PreferenceManager @Inject constructor(
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_LOCK_SCREEN_NOTIFICATION = "lock_screen_notification"
         const val KEY_SHOW_UPLOAD_SPEED = "show_upload_speed"
+        const val KEY_POLLING_INTERVAL_MS = "polling_interval_ms"
+
+        /** Only 1s/2s/3s are offered; anything else falls back to 1s. */
+        fun normalizePollingIntervalMs(value: Int): Long = when (value) {
+            2000 -> 2000L
+            3000 -> 3000L
+            else -> 1000L
+        }
     }
 
     // App Theme
@@ -52,6 +61,16 @@ class PreferenceManager @Inject constructor(
 
     fun setShowUploadSpeed(enabled: Boolean) {
         sharedPreferences.edit().putBoolean(KEY_SHOW_UPLOAD_SPEED, enabled).apply()
+    }
+
+    // Polling Interval (1s default; slower polls save battery)
+    val pollingIntervalMs: Flow<Long> = getIntFlow(KEY_POLLING_INTERVAL_MS, 1000)
+        .map { normalizePollingIntervalMs(it) }
+
+    fun setPollingIntervalMs(intervalMs: Long) {
+        sharedPreferences.edit()
+            .putInt(KEY_POLLING_INTERVAL_MS, normalizePollingIntervalMs(intervalMs.toInt()).toInt())
+            .apply()
     }
 
     private fun getIntFlow(key: String, defaultValue: Int): Flow<Int> = callbackFlow {

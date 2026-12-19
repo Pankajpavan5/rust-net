@@ -64,7 +64,7 @@ impl PreferenceStore for InMemoryPreferenceStore {
     }
 }
 
-/// Typed access to the four app preferences, with the original keys
+/// Typed access to the five app preferences, with the original keys
 /// and defaults.
 #[derive(Debug)]
 pub struct PreferenceManager<S: PreferenceStore> {
@@ -79,6 +79,20 @@ pub const KEY_DYNAMIC_COLOR: &str = "dynamic_color";
 pub const KEY_LOCK_SCREEN_NOTIFICATION: &str = "lock_screen_notification";
 /// `show_upload_speed` key: bool.
 pub const KEY_SHOW_UPLOAD_SPEED: &str = "show_upload_speed";
+/// `polling_interval_ms` key: int milliseconds. Only 1000/2000/3000
+/// are offered; anything else normalizes to the 1000 default.
+pub const KEY_POLLING_INTERVAL_MS: &str = "polling_interval_ms";
+
+/// Normalizes a stored polling interval to 1000, 2000 or 3000 ms
+/// (default 1000), mirroring `PreferenceManager.normalizePollingIntervalMs`.
+#[must_use]
+pub const fn normalize_polling_interval_ms(value: i32) -> i64 {
+    match value {
+        2000 => 2000,
+        3000 => 3000,
+        _ => 1000,
+    }
+}
 
 impl<S: PreferenceStore> PreferenceManager<S> {
     /// Wraps a backing store.
@@ -142,6 +156,20 @@ impl<S: PreferenceStore> PreferenceManager<S> {
     pub fn set_show_upload_speed(&mut self, enabled: bool) {
         self.store.put_bool(KEY_SHOW_UPLOAD_SPEED, enabled);
     }
+
+    /// Polling interval in ms, normalized to 1000/2000/3000 (default 1000).
+    #[must_use]
+    pub fn polling_interval_ms(&self) -> i64 {
+        normalize_polling_interval_ms(self.store.get_int(KEY_POLLING_INTERVAL_MS, 1000))
+    }
+
+    /// Stores the polling interval (normalized, as in Kotlin).
+    pub fn set_polling_interval_ms(&mut self, interval_ms: i64) {
+        #[allow(clippy::cast_possible_truncation)]
+        let stored = normalize_polling_interval_ms(interval_ms as i32);
+        #[allow(clippy::cast_possible_truncation)]
+        self.store.put_int(KEY_POLLING_INTERVAL_MS, stored as i32);
+    }
 }
 
 #[cfg(test)]
@@ -202,6 +230,18 @@ mod tests {
         let mut prefs = manager();
         prefs.set_show_upload_speed(true);
         assert!(prefs.show_upload_speed());
+    }
+
+    #[test]
+    fn polling_interval_default_is_1000_and_normalizes() {
+        let mut prefs = manager();
+        assert_eq!(prefs.polling_interval_ms(), 1000);
+        prefs.set_polling_interval_ms(3000);
+        assert_eq!(prefs.polling_interval_ms(), 3000);
+        prefs.set_polling_interval_ms(500);
+        assert_eq!(prefs.polling_interval_ms(), 1000);
+        assert_eq!(normalize_polling_interval_ms(42), 1000);
+        assert_eq!(normalize_polling_interval_ms(2000), 2000);
     }
 
     // Characterization: raw keys stored verbatim (SharedPreferences file

@@ -12,7 +12,7 @@ import javax.inject.Inject
 class GetCurrentSpeedUseCase @Inject constructor(
     private val speedRepository: SpeedRepository
 ) {
-    operator fun invoke(): Flow<SpeedInfo> {
-        return speedRepository.observeSpeed()
+    operator fun invoke(intervalMs: Long = 1000L): Flow<SpeedInfo> {
+        return speedRepository.observeSpeed(intervalMs)
     }
 }

@@ -24,10 +24,34 @@ import java.math.RoundingMode
  */
 object NotificationHelper {
 
-    const val CHANNEL_ID = "speed_monitor_channel_v5"
+    // v6: channel importance is immutable after creation, so dropping v5's
+    // IMPORTANCE_DEFAULT to LOW requires a new channel id.
+    const val CHANNEL_ID = "speed_monitor_channel_v6"
+    private const val LEGACY_CHANNEL_ID = "speed_monitor_channel_v5"
     const val CHANNEL_NAME = "Speed Monitor"
     const val NOTIFICATION_ID = 1001
     private var cachedTypeface: Typeface? = null
+
+    // One reused icon bitmap/canvas/paints instead of allocating a 96x96
+    // bitmap (plus objects) on every ~1s notification update. Guarded by
+    // synchronized createStatusIcon: callers run on main and Default threads.
+    // shortcut: stays ARGB_8888, not ALPHA_8 — anti-aliased text over an
+    // alpha-only bitmap is OEM-dependent for a 27KB saving; upgrade if RAM
+    // profiling ever shows this bitmap matters.
+    private val iconBitmap by lazy { createBitmap(96, 96) }
+    private val iconCanvas by lazy { Canvas(iconBitmap) }
+    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+    private val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+    private val vBounds = Rect()
+    private val uBounds = Rect()
 
     private fun getStatusTypeface(): Typeface {
         return cachedTypeface ?: Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -62,7 +86,7 @@ object NotificationHelper {
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_DEFAULT // Minimized/Silent list
+            NotificationManager.IMPORTANCE_LOW // Silent list; needs the v6 id (importance is immutable per id)
         ).apply {
             description = "Shows real-time internet speed"
             setShowBadge(false)
@@ -72,6 +96,7 @@ object NotificationHelper {
 
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         notificationManager.createNotificationChannel(channel)
     }
 
@@ -139,41 +164,27 @@ object NotificationHelper {
         return builder.build()
     }
 
+    @Synchronized
     private fun createStatusIcon(value: String, unit: String): IconCompat {
         val size = 96
-        val bitmap = createBitmap(size, size)
-        val canvas = Canvas(bitmap)
+        val canvas = iconCanvas
+        iconBitmap.eraseColor(Color.TRANSPARENT)
         val iconValue = formatStatusBarValue(value)
 
         // Dynamic text size based on length
-        // Balance: Value needs to be smaller to allow readable unit size
-        val baseTextSize = if (iconValue.length >= 3 && !iconValue.contains(".")) 62f else 72f
-        val unitTextSize = 42f
-
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = getStatusTypeface()
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = baseTextSize
-            style = Paint.Style.FILL
-        }
-
-        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = getStatusTypeface()
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = unitTextSize
-            style = Paint.Style.FILL
-        }
+        // Balance: Value needs to be smaller to allow readable unit size.
+        // Reset each call: reused paints keep the size fitTextToWidth shrank to.
+        valuePaint.typeface = getStatusTypeface()
+        valuePaint.textSize = if (iconValue.length >= 3 && !iconValue.contains(".")) 62f else 72f
+        unitPaint.typeface = getStatusTypeface()
+        unitPaint.textSize = 42f
 
         // Fit both lines inside the icon before measuring bounds.
         fitTextToWidth(valuePaint, iconValue, size * 0.92f)
         fitTextToWidth(unitPaint, unit, size * 0.92f)
 
         // 1. Get exact pixel-perfect boundaries
-        val vBounds = Rect()
         valuePaint.getTextBounds(iconValue, 0, iconValue.length, vBounds)
-        val uBounds = Rect()
         unitPaint.getTextBounds(unit, 0, unit.length, uBounds)
 
         // 2. Calculate heights (using actual ink pixels)
@@ -198,6 +209,6 @@ object NotificationHelper {
         val unitBaseline = valueBaseline + vBounds.bottom + spacing - uBounds.top
         canvas.drawText(unit, centerX, unitBaseline, unitPaint)
 
-        return IconCompat.createWithBitmap(bitmap)
+        return IconCompat.createWithBitmap(iconBitmap)
     }
 }

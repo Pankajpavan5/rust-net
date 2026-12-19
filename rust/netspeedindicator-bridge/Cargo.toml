@@ -13,3 +13,11 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 netspeedindicator = { path = "../netspeedindicator" }
 jni = "0.21"
+
+# Consumed by CI's `cargo ndk ... build --release` from this crate dir.
+# No panic="abort": the bridge relies on catch_unwind at the JNI boundary.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

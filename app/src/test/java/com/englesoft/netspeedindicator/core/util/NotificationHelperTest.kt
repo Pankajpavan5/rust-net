@@ -31,7 +31,7 @@ class NotificationHelperTest {
 
         assertNotNull(channel)
         assertEquals(NotificationHelper.CHANNEL_NAME, channel.name)
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
         assertEquals(false, channel.shouldVibrate())
     }
 

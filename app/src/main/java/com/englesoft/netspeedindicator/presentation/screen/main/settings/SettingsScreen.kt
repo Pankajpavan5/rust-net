@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -221,6 +222,35 @@ private fun SettingsScreenContent(
                                 checked = uiState.showUploadSpeed,
                                 onCheckedChange = { onEvent(SettingsUiEvent.OnNotificationBarChanged(it)) }
                             )
+                        }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    GlassPanelItem(
+                        icon = Icons.Default.Timer,
+                        iconTint = Color(0xFF38BDF8),
+                        iconBgColor = Color(0xFF0EA5E9).copy(alpha = 0.2f),
+                        title = stringResource(R.string.update_interval),
+                        subtitle = stringResource(R.string.update_interval_desc),
+                        onClick = { onEvent(SettingsUiEvent.OnPollingIntervalCycle) },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${uiState.pollingIntervalMs / 1000}s",
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     )
                 }

@@ -81,6 +81,20 @@ class PreferenceManagerTest {
     }
 
     @Test
+    fun `pollingIntervalMs default is 1000 and persists normalized values`() = runTest {
+        assertEquals(1000L, preferenceManager.pollingIntervalMs.first())
+
+        preferenceManager.setPollingIntervalMs(3000L)
+        assertEquals(3000L, preferenceManager.pollingIntervalMs.first())
+
+        preferenceManager.setPollingIntervalMs(500L)
+        assertEquals(1000L, preferenceManager.pollingIntervalMs.first())
+
+        assertEquals(1000L, PreferenceManager.normalizePollingIntervalMs(42))
+        assertEquals(2000L, PreferenceManager.normalizePollingIntervalMs(2000))
+    }
+
+    @Test
     fun `setShowUploadSpeed persists and emits new value`() = runTest {
         val collectJob = launch { preferenceManager.showUploadSpeed.collect {} }
 

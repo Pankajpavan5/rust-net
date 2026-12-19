@@ -36,6 +36,9 @@ class TrafficStateManager @Inject constructor() {
     val monitoringStartElapsedRealtime = _monitoringStartElapsedRealtime.asStateFlow()
 
     fun updateSpeed(speed: SpeedInfo) {
+        // No subscription-count guard: peak (below) must keep tracking while
+        // the UI is closed, and the service needs liveUsage for the
+        // notification anyway, so skipping the write saves ~nothing.
         _speed.value = speed
         if (speed.totalBytesPerSecond > _peakSpeedBytesPerSecond.value) {
             _peakSpeedBytesPerSecond.value = speed.totalBytesPerSecond

@@ -17,8 +17,8 @@ class SpeedRepositoryImpl @Inject constructor(
     private val speedDataSource: SpeedDataSource
 ) : SpeedRepository {
 
-    override fun observeSpeed(): Flow<SpeedInfo> {
-        return speedDataSource.observeSpeed(intervalMs = 1000L)
+    override fun observeSpeed(intervalMs: Long): Flow<SpeedInfo> {
+        return speedDataSource.observeSpeed(intervalMs = intervalMs)
             .map { (downloadSpeed, uploadSpeed) ->
                 SpeedInfo(
                     downloadBytesPerSecond = downloadSpeed,

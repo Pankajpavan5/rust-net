@@ -38,6 +38,8 @@
     <string name="show_speed_on_lockscreen">Show speed on lockscreen</string>
     <string name="notification_bar">Notification Bar</string>
     <string name="persistent_speed_monitor">Persistent speed monitor</string>
+    <string name="update_interval">Update Interval</string>
+    <string name="update_interval_desc">Polling frequency; slower saves battery</string>
     <string name="system">System</string>
     <string name="usage_access">Usage Access</string>
     <string name="required_for_data_tracking">Required for data tracking</string>

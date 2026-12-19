@@ -13,6 +13,9 @@ use crate::models::{SpeedInfo, UsageInfo};
 /// - Session counters reset only when the base is (re)loaded.
 /// - Saving never resets the session counters and never rebases.
 /// - The saved/observed date is always the base's date.
+/// - One sample adds `bytes_per_second x poll_interval_seconds`
+///   bytes (the configured 1s/2s/3s interval, normalized); plain
+///   [`SessionTracker::on_speed`] is the 1-second case.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SessionTracker {
     base_usage: Option<UsageInfo>,
@@ -48,26 +51,32 @@ impl SessionTracker {
     /// original uses today's date and zero base values; `today` is
     /// that fallback date (clock seam).
     pub fn on_speed(&mut self, speed: &SpeedInfo, is_wifi: bool, today: &str) -> UsageInfo {
-        self.session_rx_bytes = self
-            .session_rx_bytes
-            .wrapping_add(speed.download_bytes_per_second);
-        self.session_tx_bytes = self
-            .session_tx_bytes
-            .wrapping_add(speed.upload_bytes_per_second);
+        self.on_speed_with_interval(speed, is_wifi, today, 1000)
+    }
+
+    /// Like [`SessionTracker::on_speed`], but scales bytes/sec by the
+    /// poll interval (normalized to 1/2/3 seconds), matching the
+    /// service's configurable polling interval.
+    pub fn on_speed_with_interval(
+        &mut self,
+        speed: &SpeedInfo,
+        is_wifi: bool,
+        today: &str,
+        interval_ms: i64,
+    ) -> UsageInfo {
+        #[allow(clippy::cast_possible_truncation)]
+        let interval_sec =
+            crate::preferences::normalize_polling_interval_ms(interval_ms as i32) / 1000;
+        let rx_bytes = speed.download_bytes_per_second.wrapping_mul(interval_sec);
+        let tx_bytes = speed.upload_bytes_per_second.wrapping_mul(interval_sec);
+        self.session_rx_bytes = self.session_rx_bytes.wrapping_add(rx_bytes);
+        self.session_tx_bytes = self.session_tx_bytes.wrapping_add(tx_bytes);
         if is_wifi {
-            self.session_wifi_rx_bytes = self
-                .session_wifi_rx_bytes
-                .wrapping_add(speed.download_bytes_per_second);
-            self.session_wifi_tx_bytes = self
-                .session_wifi_tx_bytes
-                .wrapping_add(speed.upload_bytes_per_second);
+            self.session_wifi_rx_bytes = self.session_wifi_rx_bytes.wrapping_add(rx_bytes);
+            self.session_wifi_tx_bytes = self.session_wifi_tx_bytes.wrapping_add(tx_bytes);
         } else {
-            self.session_mobile_rx_bytes = self
-                .session_mobile_rx_bytes
-                .wrapping_add(speed.download_bytes_per_second);
-            self.session_mobile_tx_bytes = self
-                .session_mobile_tx_bytes
-                .wrapping_add(speed.upload_bytes_per_second);
+            self.session_mobile_rx_bytes = self.session_mobile_rx_bytes.wrapping_add(rx_bytes);
+            self.session_mobile_tx_bytes = self.session_mobile_tx_bytes.wrapping_add(tx_bytes);
         }
         self.live_usage(today)
     }
@@ -195,6 +204,22 @@ mod tests {
         assert_eq!(live.mobile_rx_bytes, 350);
         assert_eq!(live.mobile_tx_bytes, 105);
         assert_eq!(live.wifi_rx_bytes, 1100);
+    }
+
+    #[test]
+    fn interval_scales_session_bytes_and_normalizes_garbage() {
+        let mut tracker = SessionTracker::new();
+        tracker.load_base(UsageInfo::default());
+        // 3s poll at 1000 B/s adds 3000 bytes, not 1000.
+        let live = tracker.on_speed_with_interval(&speed(1000, 500), true, "2024-01-01", 3000);
+        assert_eq!(live.wifi_rx_bytes, 3000);
+        assert_eq!(live.wifi_tx_bytes, 1500);
+        // Unknown interval normalizes to 1s.
+        let live = tracker.on_speed_with_interval(&speed(100, 0), false, "2024-01-01", 42);
+        assert_eq!(live.mobile_rx_bytes, 100);
+        // Plain on_speed remains the 1-second case.
+        let live = tracker.on_speed(&speed(100, 0), false, "2024-01-01");
+        assert_eq!(live.mobile_rx_bytes, 200);
     }
 
     #[test]

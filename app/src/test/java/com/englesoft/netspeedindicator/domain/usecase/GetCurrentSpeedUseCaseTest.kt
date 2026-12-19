@@ -38,6 +38,13 @@ class GetCurrentSpeedUseCaseTest {
     }
 
     @Test
+    fun `invoke passes polling interval through to repository`() = runTest {
+        useCase(3000L).first()
+
+        assertEquals(3000L, repository.lastObserveIntervalMs)
+    }
+
+    @Test
     fun `invoke returns default SpeedInfo when repository emits default`() = runTest {
         val result = useCase().first()
 

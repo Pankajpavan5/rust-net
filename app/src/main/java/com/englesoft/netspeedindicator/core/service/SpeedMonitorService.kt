@@ -142,6 +142,7 @@ class SpeedMonitorService : Service() {
     }
     private var showOnLockScreen = true
     private var showUploadSpeed = false
+    private var pollingIntervalMs = 1000L
 
     // Session tracking
     private var sessionRxBytes = 0L
@@ -197,6 +198,19 @@ class SpeedMonitorService : Service() {
                 showUploadSpeed = it
             }
         }
+
+        // Observe polling interval; a change restarts polling at the new
+        // rate (startMonitoring saves the session snapshot before rebasing).
+        serviceScope.launch {
+            preferenceManager.pollingIntervalMs.collect { intervalMs ->
+                if (intervalMs != pollingIntervalMs) {
+                    pollingIntervalMs = intervalMs
+                    if (foregroundStarted && screenOn && monitoringJob?.isActive == true) {
+                        startMonitoring()
+                    }
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -236,13 +250,17 @@ class SpeedMonitorService : Service() {
 
     private fun startMonitoring() {
         monitoringJob?.cancel()
+        val intervalMs = pollingIntervalMs
+        // Session counters add bytes/sec per sample; scale by the poll
+        // interval so a 2s/3s poll does not undercount usage 2-3x.
+        val intervalSec = intervalMs / 1000
 
         monitoringJob = serviceScope.launch {
             // Load today's usage from DB
             loadTodayUsage()
 
             // Start speed monitoring
-            getCurrentSpeedUseCase()
+            getCurrentSpeedUseCase(intervalMs)
                 .catch { e ->
                     Log.e(TAG, "Speed monitoring stream failed", e)
                 }
@@ -261,16 +279,18 @@ class SpeedMonitorService : Service() {
                     // 2. Attribute usage to network type
                     val isWifi = isWifiConnected()
 
-                    // Increment session counters
-                    sessionRxBytes += speed.downloadBytesPerSecond
-                    sessionTxBytes += speed.uploadBytesPerSecond
+                    // Increment session counters (bytes = bytes/sec x interval)
+                    val rxBytes = speed.downloadBytesPerSecond * intervalSec
+                    val txBytes = speed.uploadBytesPerSecond * intervalSec
+                    sessionRxBytes += rxBytes
+                    sessionTxBytes += txBytes
 
                     if (isWifi) {
-                        sessionWifiRxBytes += speed.downloadBytesPerSecond
-                        sessionWifiTxBytes += speed.uploadBytesPerSecond
+                        sessionWifiRxBytes += rxBytes
+                        sessionWifiTxBytes += txBytes
                     } else {
-                        sessionMobileRxBytes += speed.downloadBytesPerSecond
-                        sessionMobileTxBytes += speed.uploadBytesPerSecond
+                        sessionMobileRxBytes += rxBytes
+                        sessionMobileTxBytes += txBytes
                     }
 
                     // 3. Create Live Usage Model

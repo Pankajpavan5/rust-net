@@ -12,7 +12,7 @@ interface SpeedRepository {
      * Observe current internet speed in real-time
      * Emits speed updates periodically
      */
-    fun observeSpeed(): Flow<SpeedInfo>
+    fun observeSpeed(intervalMs: Long = 1000L): Flow<SpeedInfo>
     
     /**
      * Get current speed snapshot

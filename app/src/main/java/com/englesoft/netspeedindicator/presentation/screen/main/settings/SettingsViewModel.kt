@@ -47,6 +47,8 @@ class SettingsViewModel @Inject constructor(
             showUploadSpeed = showUploadSpeed,
             hasUsagePermission = hasUsagePermission
         )
+    }.combine(preferenceManager.pollingIntervalMs) { state, pollingIntervalMs ->
+        state.copy(pollingIntervalMs = pollingIntervalMs)
     }.combine(_isBatteryOptimizationDisabled) { state, isDisabled ->
         state.copy(isBatteryOptimizationDisabled = isDisabled)
     }.combine(_isAutoStartAvailable) { state, isAvailable ->
@@ -65,6 +67,13 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.OnLockScreenNotificationChanged ->
                 preferenceManager.setLockScreenNotification(event.enabled)
             is SettingsUiEvent.OnNotificationBarChanged -> preferenceManager.setShowUploadSpeed(event.enabled)
+            SettingsUiEvent.OnPollingIntervalCycle -> preferenceManager.setPollingIntervalMs(
+                when (uiState.value.pollingIntervalMs) {
+                    1000L -> 2000L
+                    2000L -> 3000L
+                    else -> 1000L
+                }
+            )
             SettingsUiEvent.OnRequestUsagePermission -> PermissionUtils.openUsageAccessSettings(context)
             SettingsUiEvent.OnRequestBatteryOptimization -> requestDisableBatteryOptimization()
             SettingsUiEvent.OnRequestAutoStart -> AutoStartPermissionUtils.requestAutoStartPermission(context)

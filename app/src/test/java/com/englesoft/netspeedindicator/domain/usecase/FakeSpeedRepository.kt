@@ -9,8 +9,12 @@ class FakeSpeedRepository : SpeedRepository {
 
     var speedResult: SpeedInfo = SpeedInfo()
     var observeSpeedResult: Flow<SpeedInfo> = flowOf(SpeedInfo())
+    var lastObserveIntervalMs: Long? = null
 
-    override fun observeSpeed(): Flow<SpeedInfo> = observeSpeedResult
+    override fun observeSpeed(intervalMs: Long): Flow<SpeedInfo> {
+        lastObserveIntervalMs = intervalMs
+        return observeSpeedResult
+    }
 
     override suspend fun getCurrentSpeed(): SpeedInfo = speedResult
 }

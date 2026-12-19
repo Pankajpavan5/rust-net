@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Configurable polling interval (Settings → Display → Update Interval,
+  1s/2s/3s, default 1s). Session usage scaling follows the interval so
+  totals stay correct at slower polls.
+- Status-bar icon bitmap/Canvas/paints are reused across updates instead
+  of allocating a 96×96 bitmap every second.
+- Notification channel moved from `speed_monitor_channel_v5` (DEFAULT)
+  to `speed_monitor_channel_v6` (LOW) — channel importance is immutable
+  per id, so the id had to change; the legacy channel is deleted.
+- `libnetspeed.so` release profile: size optimization, LTO, single
+  codegen unit, stripped (no `panic="abort"`; JNI relies on
+  `catch_unwind`).
+- Deferred: isolating `SpeedMonitorService` in `android:process=":monitor"`.
+  The service and UI share state only through the in-memory
+  `TrafficStateManager` singleton (plus one Room DB and one
+  SharedPreferences file), so a second process needs a Binder/IPC state
+  channel first; the manifest flag alone freezes the UI at zero speed.
+
 ## 2.0
 
 ### 1. Idle & power-saving states
