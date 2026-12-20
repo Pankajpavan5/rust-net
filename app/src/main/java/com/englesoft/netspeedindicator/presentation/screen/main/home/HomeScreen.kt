@@ -2,12 +2,6 @@ package com.englesoft.netspeedindicator.presentation.screen.main.home
 
 import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
 import android.app.Activity
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +27,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -41,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,21 +88,6 @@ private fun HomeScreenContent(
 ) {
     val scrollState = rememberScrollState()
 
-    // IMP-016: a single shared blink transition for every dot on
-    // this screen (was one infinite transition per dot). Its value
-    // is read inside drawBehind{} in BlinkingDot, so animation
-    // invalidates drawing only, never recomposition.
-    val blinkAlpha = rememberInfiniteTransition(label = "BlinkShared")
-        .animateFloat(
-            initialValue = 1f,
-            targetValue = 0.2f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "Alpha"
-        )
-
     if (uiState.showStopDialog) {
         StopMonitoringDialog(
             onDismiss = { onEvent(HomeUiEvent.OnDismissDialog) },
@@ -149,8 +126,7 @@ private fun HomeScreenContent(
             CurrentSpeedCard(
                 currentSpeed = uiState.currentSpeed,
                 peakSpeed = uiState.peakSpeed,
-                sessionDurationSeconds = uiState.sessionDurationSeconds,
-                blinkAlpha = blinkAlpha
+                sessionDurationSeconds = uiState.sessionDurationSeconds
             )
 
             Column(
@@ -184,8 +160,7 @@ private fun HomeScreenContent(
                 }
 
                 TotalUsageCard(
-                    todayUsage = uiState.todayUsage,
-                    blinkAlpha = blinkAlpha
+                    todayUsage = uiState.todayUsage
                 )
 
                 Row(
@@ -238,8 +213,7 @@ private fun HomeScreenContent(
 private fun CurrentSpeedCard(
     currentSpeed: SpeedInfo,
     peakSpeed: Long,
-    sessionDurationSeconds: Long,
-    blinkAlpha: State<Float>
+    sessionDurationSeconds: Long
 ) {
     val totalSpeed = currentSpeed.totalBytesPerSecond
     val downloadSpeed = currentSpeed.downloadBytesPerSecond
@@ -280,7 +254,7 @@ private fun CurrentSpeedCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BlinkingDot(blinkAlpha)
+                    StatusDot()
                     Text(
                         text = stringResource(R.string.live_session),
                         fontSize = 12.sp,
@@ -473,19 +447,15 @@ private fun GlassPanelStat(
 }
 
 @Composable
-private fun BlinkingDot(
-    blinkAlpha: State<Float>,
-    color: Color = MaterialTheme.colorScheme.onPrimary
-) {
-    // IMP-016: alpha is read in drawBehind{} (draw phase only), so
-    // the 60-120 Hz blink never recomposes this or any parent.
+private fun StatusDot(color: Color = MaterialTheme.colorScheme.onPrimary) {
+    // Static dot: the previous infinite blink (IMP-016) scheduled a
+    // continuous draw-phase animation for the whole time Home was
+    // composed, driving RenderThread/Mali frames (report-test.md B1).
     Box(
         modifier = Modifier
             .size(8.dp)
             .clip(CircleShape)
-            .drawBehind {
-                drawCircle(color = color, alpha = blinkAlpha.value)
-            }
+            .background(color)
     )
 }
 
@@ -519,8 +489,7 @@ private fun AudioWaveBars() {
 
 @Composable
 private fun TotalUsageCard(
-    todayUsage: UsageInfo,
-    blinkAlpha: State<Float>
+    todayUsage: UsageInfo
 ) {
     val totalBytes = todayUsage.totalBytes
     val totalValue = remember(totalBytes) { FormatUtils.formatBytesValue(totalBytes) }
@@ -623,10 +592,7 @@ private fun TotalUsageCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BlinkingDot(
-                        blinkAlpha = blinkAlpha,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    StatusDot(color = MaterialTheme.colorScheme.primary)
                     Text(
                         text = stringResource(R.string.active_monitoring).uppercase(),
                         fontSize = 10.sp,
