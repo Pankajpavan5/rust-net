@@ -32,6 +32,11 @@ class SettingsViewModelTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        // SharedPreferences survive between test methods in the same
+        // Robolectric sandbox; clear them so each test starts from
+        // defaults regardless of execution order.
+        context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
+            .edit().clear().commit()
         preferenceManager = PreferenceManager(context)
         viewModel = SettingsViewModel(context, preferenceManager)
     }
