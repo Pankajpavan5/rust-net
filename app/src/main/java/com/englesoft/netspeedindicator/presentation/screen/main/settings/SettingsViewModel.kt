@@ -15,10 +15,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -95,16 +93,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // IMP-013: the permission/AppOps/PackageManager binder checks run
-    // on IO, not the main thread. StateFlow values are thread-safe to
-    // publish from any dispatcher.
+    // NOTE: kept synchronous on the calling thread. An earlier
+    // Dispatchers.IO version raced Robolectric test boundaries (leaked
+    // uncaught exceptions poisoned subsequent tests); these checks are
+    // single binder calls on init/resume only.
     private fun checkPermissions() {
-        viewModelScope.launch(Dispatchers.IO) {
-            _hasUsagePermission.value = PermissionUtils.hasUsageStatsPermission(context)
-            _isBatteryOptimizationDisabled.value = checkBatteryOptimization()
-            _isAutoStartAvailable.value =
-                AutoStartPermissionUtils.isAutoStartPermissionAvailable(context)
-        }
+        _hasUsagePermission.value = PermissionUtils.hasUsageStatsPermission(context)
+        _isBatteryOptimizationDisabled.value = checkBatteryOptimization()
+        _isAutoStartAvailable.value =
+            AutoStartPermissionUtils.isAutoStartPermissionAvailable(context)
     }
 
     private fun checkBatteryOptimization(): Boolean {

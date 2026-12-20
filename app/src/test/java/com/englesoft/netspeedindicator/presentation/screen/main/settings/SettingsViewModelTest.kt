@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +39,7 @@ class SettingsViewModelTest {
     @Test
     fun `initial state matches PreferenceManager defaults`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value
         assertEquals(0, state.appTheme)
@@ -56,6 +58,7 @@ class SettingsViewModelTest {
     @Test
     fun `OnThemeCycle advances through System, Light, Dark and wraps around`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(SettingsUiEvent.OnThemeCycle)
         assertEquals(1, viewModel.uiState.value.appTheme)
@@ -72,6 +75,7 @@ class SettingsViewModelTest {
     @Test
     fun `toggle events persist through PreferenceManager and flow back into state`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(SettingsUiEvent.OnDynamicColorChanged(false))
         assertFalse(viewModel.uiState.value.dynamicColor)
@@ -88,6 +92,7 @@ class SettingsViewModelTest {
     @Test
     fun `OnPollingIntervalCycle advances 1s to 2s to 3s and wraps`() = runTest {
         val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
 
         viewModel.onEvent(SettingsUiEvent.OnPollingIntervalCycle)
         assertEquals(2, viewModel.uiState.value.pollingIntervalSeconds)
