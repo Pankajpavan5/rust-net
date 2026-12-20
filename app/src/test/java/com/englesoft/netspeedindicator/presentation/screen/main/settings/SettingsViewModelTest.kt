@@ -2,7 +2,9 @@ package com.englesoft.netspeedindicator.presentation.screen.main.settings
 
 import android.app.Application
 import android.content.Context
+import android.app.AppOpsManager
 import android.content.Intent
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
@@ -37,6 +39,16 @@ class SettingsViewModelTest {
         // defaults regardless of execution order.
         context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
             .edit().clear().commit()
+        // Robolectric's AppOps shadow defaults unsafeCheckOpNoThrow to
+        // MODE_ALLOWED, which would make hasUsagePermission true.
+        // Pin it to IGNORED so the defaults assertion is meaningful.
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        Shadows.shadowOf(appOps).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName,
+            AppOpsManager.MODE_IGNORED
+        )
         preferenceManager = PreferenceManager(context)
         viewModel = SettingsViewModel(context, preferenceManager)
     }
