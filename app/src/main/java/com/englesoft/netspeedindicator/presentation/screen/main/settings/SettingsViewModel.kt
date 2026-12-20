@@ -122,7 +122,11 @@ class SettingsViewModel @Inject constructor(
             val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
-            context.startActivity(intent)
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // No settings app handles either intent; nothing left to try.
+            }
         }
     }
 }

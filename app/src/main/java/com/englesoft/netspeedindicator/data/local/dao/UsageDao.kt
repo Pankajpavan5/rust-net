@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.englesoft.netspeedindicator.data.local.entity.UsageEntity
-import kotlinx.coroutines.flow.Flow
 
 /**
  * Data Access Object for usage data
@@ -25,18 +24,6 @@ interface UsageDao {
      */
     @Query("SELECT * FROM usage WHERE date = :date")
     suspend fun getByDate(date: String): UsageEntity?
-    
-    /**
-     * Get usage for a date range (inclusive)
-     */
-    @Query("SELECT * FROM usage WHERE date BETWEEN :startDate AND :endDate ORDER BY date DESC")
-    suspend fun getByDateRange(startDate: String, endDate: String): List<UsageEntity>
-    
-    /**
-     * Observe usage for a specific date
-     */
-    @Query("SELECT * FROM usage WHERE date = :date")
-    fun observeByDate(date: String): Flow<UsageEntity?>
     
     /**
      * Get all usage records for a specific month

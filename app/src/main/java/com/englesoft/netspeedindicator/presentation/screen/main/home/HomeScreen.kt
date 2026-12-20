@@ -125,6 +125,9 @@ private fun HomeScreenContent(
                 subTitle = stringResource(R.string.real_time_monitor),
                 showTrailingIcon = true,
                 trailingIcon = FilledIcons.PowerSettingsNew,
+                trailingIconContentDescription = stringResource(
+                    if (uiState.isServiceRunning) R.string.stop_monitoring else R.string.start_monitoring
+                ),
                 onTrailingIconClick = {
                     onEvent(
                         if (uiState.isServiceRunning) HomeUiEvent.OnStopClick

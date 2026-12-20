@@ -76,7 +76,7 @@ class HistoryViewModel @Inject constructor(
     private fun observeRealtimeUsage() {
         viewModelScope.launch {
             trafficStateManager.dailyUsage.collect { liveUsage ->
-                if (_selectedMonthIndex.value in TODAY_INDICES) {
+                if (_selectedMonthIndex.value in TODAY_INDICES && !_isLoading.value) {
                     _dailyUsage.value = mergeLiveUsage(_dailyUsage.value, liveUsage)
                 }
             }

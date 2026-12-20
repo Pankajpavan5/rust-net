@@ -26,6 +26,7 @@ fun AppTopBar(
     subTitle: String,
     showTrailingIcon: Boolean = false,
     trailingIcon: ImageVector = FilledIcons.PowerSettingsNew,
+    trailingIconContentDescription: String? = null,
     onTrailingIconClick: () -> Unit = {}
 ) {
     Row(
@@ -59,7 +60,7 @@ fun AppTopBar(
                     .clickable { onTrailingIconClick.invoke() }
                     .padding(2.dp),
                 imageVector = trailingIcon,
-                contentDescription = null,
+                contentDescription = trailingIconContentDescription,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

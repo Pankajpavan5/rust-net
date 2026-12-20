@@ -131,6 +131,8 @@ impl Date {
         let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
         // Clamp instead of masking overflow as year 0 (BUG-019).
         let year = (y + i64::from(month <= 2)).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        // Clamping the year can change leap-year status: keep month/day valid.
+        let day = day.min(days_in_month(year as i32, month));
         Self {
             year: year as i32,
             month,
@@ -320,6 +322,13 @@ mod tests {
             Date::parse("2000-01-01").expect("y2k").days_since_epoch(),
             10_957
         );
+    }
+
+    #[test]
+    fn clamped_year_keeps_a_valid_date() {
+        // Extreme offset whose unclamped year overflows i32.
+        let d = Date::from_days_since_epoch(784_351_576_836);
+        assert_eq!(Date::new(d.year(), d.month(), d.day()), Some(d));
     }
 
     #[test]
