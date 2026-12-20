@@ -76,6 +76,20 @@ class PreferenceManagerTest {
     }
 
     @Test
+    fun `pollingIntervalSeconds defaults to 1 and coerces to 1..3`() = runTest {
+        assertEquals(1, preferenceManager.pollingIntervalSeconds.first())
+
+        preferenceManager.setPollingIntervalSeconds(3)
+        assertEquals(3, preferenceManager.pollingIntervalSeconds.first())
+
+        preferenceManager.setPollingIntervalSeconds(99)
+        assertEquals(3, preferenceManager.pollingIntervalSeconds.first())
+
+        preferenceManager.setPollingIntervalSeconds(0)
+        assertEquals(1, preferenceManager.pollingIntervalSeconds.first())
+    }
+
+    @Test
     fun `showUploadSpeed default is false`() = runTest {
         assertFalse(preferenceManager.showUploadSpeed.first())
     }

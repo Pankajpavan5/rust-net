@@ -8,49 +8,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.englesoft.netspeedindicator.R
 
-// Set of Material typography styles to start with
-
 val OutfitFontFamily = FontFamily(
     Font(R.font.outfit_regular, FontWeight.Normal),
+    // outfit_medium IS used (FontWeight.Medium spans on Home) — keep.
     Font(R.font.outfit_medium, FontWeight.Medium),
     Font(R.font.outfit_semi_bold, FontWeight.SemiBold),
     Font(R.font.outfit_bold, FontWeight.Bold)
 )
 
+// IMP-018: only the styles actually read via MaterialTheme.typography
+// are customized (displayMedium, headlineSmall, bodyMedium, bodySmall);
+// the other ten template styles now fall back to Material defaults.
 val Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 44.sp,
-        letterSpacing = 0.sp
-    ),
     displayMedium = TextStyle(
         fontFamily = OutfitFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 30.sp,
         lineHeight = 30.sp,
-        letterSpacing = 0.sp
-    ),
-    displaySmall = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 28.8.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 21.6.sp,
         letterSpacing = 0.sp
     ),
     headlineSmall = TextStyle(
@@ -60,53 +34,11 @@ val Typography = Typography(
         lineHeight = 19.2.sp,
         letterSpacing = 0.sp
     ),
-    titleLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 25.2.sp,
-        letterSpacing = 0.2.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 18.sp,
-        lineHeight = 25.2.sp,
-        letterSpacing = 0.2.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.W600,
-        fontSize = 16.sp,
-        lineHeight = 25.2.sp,
-        letterSpacing = 0.2.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 22.4.sp,
-        letterSpacing = 0.2.sp
-    ),
     bodyMedium = TextStyle(
         fontFamily = OutfitFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 19.6.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 19.6.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 17.sp,
         letterSpacing = 0.2.sp
     ),
     bodySmall = TextStyle(

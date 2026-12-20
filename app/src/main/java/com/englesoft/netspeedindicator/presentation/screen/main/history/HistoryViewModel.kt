@@ -8,6 +8,7 @@ import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.usecase.GetMonthlyUsageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,11 +29,22 @@ class HistoryViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "HistoryViewModel"
+
+        // Indices whose calendar contains today: this month (0) and
+        // last-3-months (3) both include the current day (BUG-016).
+        private val TODAY_INDICES = setOf(0, 3)
     }
 
     private val _dailyUsage = MutableStateFlow<List<UsageInfo>>(emptyList())
     private val _isLoading = MutableStateFlow(false)
     private val _selectedMonthIndex = MutableStateFlow(0)
+
+    // BUG-015: loads are tracked and cancelled; the request token
+    // additionally guards the writes and the loading flag so a slow,
+    // superseded load can never overwrite a newer selection or
+    // clear its loading state.
+    private var loadJob: Job? = null
+    private var loadRequestId = 0
 
     val uiState: StateFlow<HistoryUiState> = combine(
         _dailyUsage, _isLoading, _selectedMonthIndex
@@ -60,11 +72,11 @@ class HistoryViewModel @Inject constructor(
         loadDailyUsage(monthsBack)
     }
 
-    /** Overlays the live, in-memory "today" reading onto the current month's list as it streams in. */
+    /** Overlays the live, in-memory "today" reading onto any calendar that contains today, as it streams in (BUG-016). */
     private fun observeRealtimeUsage() {
         viewModelScope.launch {
             trafficStateManager.dailyUsage.collect { liveUsage ->
-                if (_selectedMonthIndex.value == 0) {
+                if (_selectedMonthIndex.value in TODAY_INDICES) {
                     _dailyUsage.value = mergeLiveUsage(_dailyUsage.value, liveUsage)
                 }
             }
@@ -72,20 +84,26 @@ class HistoryViewModel @Inject constructor(
     }
 
     private fun loadDailyUsage(monthsBack: Int) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        val requestId = ++loadRequestId
+        loadJob = viewModelScope.launch {
             _isLoading.value = true
             try {
                 var calendar = getMonthlyUsageUseCase.getMonthCalendar(monthsBack)
-                if (monthsBack == 0) {
+                if (monthsBack in TODAY_INDICES) {
                     calendar = mergeLiveUsage(calendar, trafficStateManager.dailyUsage.value)
                 }
-                _dailyUsage.value = calendar
+                if (requestId == loadRequestId) {
+                    _dailyUsage.value = calendar
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load usage history for monthsBack=$monthsBack", e)
             } finally {
-                _isLoading.value = false
+                if (requestId == loadRequestId) {
+                    _isLoading.value = false
+                }
             }
         }
     }
@@ -95,6 +113,7 @@ class HistoryViewModel @Inject constructor(
         if (liveUsage.date.isBlank()) return list
         val index = list.indexOfFirst { it.date == liveUsage.date }
         if (index == -1) return listOf(liveUsage) + list
+        if (list[index] == liveUsage) return list
         return list.toMutableList().apply { this[index] = liveUsage }
     }
 }

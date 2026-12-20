@@ -20,10 +20,10 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
+import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
+import com.englesoft.netspeedindicator.presentation.theme.icons.OutlinedIcons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -35,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,17 +47,19 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.englesoft.netspeedindicator.R
 import com.englesoft.netspeedindicator.presentation.navigation.ScreenRoute
 
+// IMP-017: hoisted out of composition (was rebuilt as a new list
+// on every recomposition of the bar).
+private val NAV_ITEMS = listOf(
+    AppBottomNavItem.Home,
+    AppBottomNavItem.History,
+    AppBottomNavItem.Settings
+)
+
 @Composable
 fun AppBottomNavigation(
     navController: NavHostController,
     containerColor: Color = MaterialTheme.colorScheme.surface
 ) {
-    val items = listOf(
-        AppBottomNavItem.Home,
-        AppBottomNavItem.History,
-        AppBottomNavItem.Settings
-    )
-
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -84,7 +85,7 @@ fun AppBottomNavigation(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEach { item ->
+            NAV_ITEMS.forEach { item ->
                 val isSelected = currentRoute == item.route::class.qualifiedName
 
                 AppBottomNavigationItem(
@@ -127,6 +128,7 @@ fun AppBottomNavigationItem(
     val fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
 
     val interactionSource = remember { MutableInteractionSource() }
+    val label = stringResource(item.label)
 
     Column(
         modifier = modifier
@@ -146,17 +148,12 @@ fun AppBottomNavigationItem(
                 .clip(CircleShape)
                 .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
                 .then(
+                    // IMP-017: selected shadow (15 dp elevation) dropped.
                     if (isSelected) Modifier
                         .border(
                             1.dp,
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                             CircleShape
-                        )
-                        .shadow(
-                            elevation = 15.dp,
-                            shape = CircleShape,
-                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
-                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
                         )
                     else Modifier
                 ),
@@ -164,14 +161,14 @@ fun AppBottomNavigationItem(
         ) {
             Icon(
                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                contentDescription = stringResource(item.label),
+                contentDescription = label,
                 tint = iconColor,
                 modifier = Modifier.size(24.dp)
             )
         }
 
         Text(
-            text = stringResource(item.label),
+            text = label,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall.copy(
@@ -198,8 +195,8 @@ sealed class AppBottomNavItem(
     object History : AppBottomNavItem(
         label = R.string.history,
         route = ScreenRoute.History,
-        selectedIcon = Icons.Filled.History,
-        unselectedIcon = Icons.Outlined.History,
+        selectedIcon = FilledIcons.History,
+        unselectedIcon = OutlinedIcons.History,
     )
 
     object Settings : AppBottomNavItem(

@@ -19,17 +19,40 @@ android {
         versionCode = 2
         versionName = "2.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // BUG-005: libnetspeed.so is only built for arm64-v8a.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
         create("release") {
             val storeFilePath = System.getenv("RELEASE_STORE_FILE")
+            val signingEnv = mapOf(
+                "RELEASE_STORE_FILE" to storeFilePath,
+                "RELEASE_STORE_PASSWORD" to System.getenv("RELEASE_STORE_PASSWORD"),
+                "RELEASE_KEY_ALIAS" to System.getenv("RELEASE_KEY_ALIAS"),
+                "RELEASE_KEY_PASSWORD" to System.getenv("RELEASE_KEY_PASSWORD"),
+            )
+            val present = signingEnv.values.count { !it.isNullOrBlank() }
+            if (present in 1 until signingEnv.size) {
+                val missing = signingEnv.filterValues { it.isNullOrBlank() }.keys
+                throw org.gradle.api.GradleException(
+                    "Incomplete release signing configuration; missing env var(s): " +
+                        missing.joinToString(", ")
+                )
+            }
             if (!storeFilePath.isNullOrBlank()) {
-                storeFile = file(storeFilePath)
-                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                val keystore = file(storeFilePath)
+                if (!keystore.isFile || keystore.length() == 0L) {
+                    throw org.gradle.api.GradleException(
+                        "RELEASE_STORE_FILE does not point to a non-empty keystore: $storeFilePath"
+                    )
+                }
+                storeFile = keystore
+                storePassword = signingEnv.getValue("RELEASE_STORE_PASSWORD")
+                keyAlias = signingEnv.getValue("RELEASE_KEY_ALIAS")
+                keyPassword = signingEnv.getValue("RELEASE_KEY_PASSWORD")
             }
         }
     }
@@ -75,8 +98,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
 
-    // Material Icons Extended
-    implementation(libs.androidx.compose.material.icons.extended)
+    // Material Icons Core only (IMP-005); extended-only glyphs are
+    // vendored locally (see VendoredIcons.kt).
+    implementation(libs.androidx.compose.material.icons.core)
     
     // Hilt
     implementation(libs.hilt.android)
@@ -94,18 +118,62 @@ dependencies {
     // Serialization
     implementation(libs.kotlinx.serialization.json)
     
-    // Lifecycle
-    implementation(libs.lifecycle.viewmodel.compose)
+    // Lifecycle (IMP-021: lifecycle-viewmodel-compose had no direct
+    // call site and was removed; runtime-compose provides
+    // collectAsStateWithLifecycle.)
     implementation(libs.androidx.lifecycle.runtime.compose)
     
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    // IMP-006: androidTestImplementation deps + runner removed; the
+    // project has no androidTest source set. Re-add with a real
+    // instrumented test.
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+// BUG-002: a release bundle must never silently degrade to unsigned.
+gradle.taskGraph.whenReady {
+    val buildsRelease = allTasks.any {
+        it.name == "assembleRelease" || it.name == "bundleRelease" ||
+            it.name == "packageRelease" || it.name == "packageReleaseBundle"
+    }
+    if (buildsRelease) {
+        val missing = listOf(
+            "RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD",
+            "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"
+        ).filter { System.getenv(it).isNullOrBlank() }
+        if (missing.isNotEmpty()) {
+            throw org.gradle.api.GradleException(
+                "assembleRelease requires signing env var(s): " + missing.joinToString(", ")
+            )
+        }
+    }
+}
+
+// BUG-005: fail packaging fast when libnetspeed.so is absent (fresh
+// clone) instead of shipping an APK that crashes on loadLibrary.
+val nativeLibFile = layout.projectDirectory
+    .file("src/main/jniLibs/arm64-v8a/libnetspeed.so").asFile
+
+val verifyNativeLib by tasks.registering {
+    description = "Verify libnetspeed.so exists in jniLibs/arm64-v8a"
+    doLast {
+        val so = nativeLibFile
+        if (!so.isFile || so.length() == 0L) {
+            throw org.gradle.api.GradleException(
+                "Missing native library: ${so.path}\n" +
+                    "Build it first (see BUILDING.md): " +
+                    "cargo ndk -t arm64-v8a -o app/src/main/jniLibs " +
+                    "--manifest-path rust/netspeedindicator-bridge/Cargo.toml build --release"
+            )
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "packageDebug" || name == "packageRelease") {
+        dependsOn(verifyNativeLib)
+    }
 }

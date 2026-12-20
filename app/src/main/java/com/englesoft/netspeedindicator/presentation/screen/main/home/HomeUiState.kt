@@ -1,8 +1,10 @@
 package com.englesoft.netspeedindicator.presentation.screen.main.home
 
+import androidx.compose.runtime.Immutable
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 
+@Immutable
 data class HomeUiState(
     val isServiceRunning: Boolean = false,
     val currentSpeed: SpeedInfo = SpeedInfo(),

@@ -5,20 +5,7 @@ import org.junit.Test
 
 class FormatUtilsTest {
 
-    @Test
-    fun `formatBytes handles zero and negative as zero bytes`() {
-        assertEquals("0 B", FormatUtils.formatBytes(0))
-        assertEquals("0 B", FormatUtils.formatBytes(-100))
-    }
 
-    @Test
-    fun `formatBytes formats each unit group with the expected precision`() {
-        assertEquals("512 B", FormatUtils.formatBytes(512))
-        assertEquals("1 KB", FormatUtils.formatBytes(1024))
-        assertEquals("10 KB", FormatUtils.formatBytes(10240))
-        assertEquals("1.0 MB", FormatUtils.formatBytes(1024L * 1024))
-        assertEquals("1.00 GB", FormatUtils.formatBytes(1024L * 1024 * 1024))
-    }
 
     @Test
     fun `formatSpeed handles zero and negative as zero speed`() {
@@ -33,12 +20,6 @@ class FormatUtilsTest {
         assertEquals("1.0 MB/s", FormatUtils.formatSpeed(1024L * 1024))
     }
 
-    @Test
-    fun `formatSpeedCompact switches units at the documented thresholds`() {
-        assertEquals("50" to "KB/s", FormatUtils.formatSpeedCompact(50 * 1024L))
-        assertEquals("1.2" to "MB/s", FormatUtils.formatSpeedCompact((1.2 * 1024 * 1024).toLong()))
-        assertEquals("2.0" to "GB/s", FormatUtils.formatSpeedCompact(2L * 1024 * 1024 * 1024))
-    }
 
     @Test
     fun `formatSpeedValue and formatSpeedUnit split the same value formatSpeed produces`() {
@@ -75,17 +56,5 @@ class FormatUtilsTest {
         assertEquals("TB/s", FormatUtils.formatSpeedUnit(10L * 1024 * 1024 * 1024 * 1024))
     }
 
-    @Test
-    fun `formatSpeedCompact shows GB for values near GB threshold`() {
-        val nearGB = (1024.0 * 1024 * 1024 * 0.9996).toLong()
-        val result = FormatUtils.formatSpeedCompact(nearGB)
-        assertEquals("GB/s", result.second)
-    }
 
-    @Test
-    fun `formatSpeedCompact shows MB for values just below GB threshold`() {
-        val justBelowGB = (1024.0 * 1024 * 1024 * 0.9994).toLong()
-        val result = FormatUtils.formatSpeedCompact(justBelowGB)
-        assertEquals("MB/s", result.second)
-    }
 }

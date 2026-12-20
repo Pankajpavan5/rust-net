@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.PorterDuff
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -28,6 +30,41 @@ object NotificationHelper {
     const val CHANNEL_NAME = "Speed Monitor"
     const val NOTIFICATION_ID = 1001
     private var cachedTypeface: Typeface? = null
+
+    // IMP-009: per-tick churn removed. The content PendingIntent is
+    // built once; Paint/Rect objects are reused; the last status icon
+    // is cached by (value, unit) so idle ticks (0 B/s) do not redraw.
+    // All cache access is synchronized: the service builds
+    // notifications from its collector and lifecycle coroutines.
+    private val cacheLock = Any()
+    private var cachedPendingIntent: PendingIntent? = null
+    private var cachedIconKey: Pair<String, String>? = null
+    private var cachedIcon: IconCompat? = null
+    private val valuePaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val unitPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val valueBounds = Rect()
+    private val unitBounds = Rect()
+
+    // Reused across redraws (cleared with PorterDuff.Mode.CLEAR):
+    // one 96x96 ALPHA_8 buffer (~9 KB, vs ~36 KB ARGB_8888 per
+    // allocation) instead of a fresh bitmap every tick. Only touched
+    // under cacheLock in drawStatusIcon.
+    private var cachedBitmap: Bitmap? = null
+    private var cachedCanvas: Canvas? = null
+
+    private fun contentPendingIntent(context: Context): PendingIntent =
+        synchronized(cacheLock) {
+            cachedPendingIntent ?: run {
+                val appContext = context.applicationContext
+                val intent = Intent(appContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                }
+                PendingIntent.getActivity(
+                    appContext, 0, intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                ).also { cachedPendingIntent = it }
+            }
+        }
 
     private fun getStatusTypeface(): Typeface {
         return cachedTypeface ?: Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -62,7 +99,8 @@ object NotificationHelper {
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_DEFAULT // Minimized/Silent list
+            // IMPORTANCE_LOW: 1-second updates must never peek, chime or vibrate.
+            NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Shows real-time internet speed"
             setShowBadge(false)
@@ -96,16 +134,7 @@ object NotificationHelper {
         speedValue: String? = null,
         speedUnit: String? = null
     ): Notification {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val pendingIntent = contentPendingIntent(context)
 
         val titleText = buildString {
             if (uploadSpeed != null) {
@@ -140,26 +169,42 @@ object NotificationHelper {
     }
 
     private fun createStatusIcon(value: String, unit: String): IconCompat {
-        val size = 96
-        val bitmap = createBitmap(size, size)
-        val canvas = Canvas(bitmap)
+        // Fast path: same (value, unit) as last tick (e.g. idle 0 B/s).
         val iconValue = formatStatusBarValue(value)
+        synchronized(cacheLock) {
+            val key = iconValue to unit
+            cachedIcon?.takeIf { cachedIconKey == key }?.let { return it }
+            val icon = drawStatusIcon(iconValue, unit)
+            cachedIconKey = key
+            cachedIcon = icon
+            return icon
+        }
+    }
+
+    // Caller must hold cacheLock (Paint/Rect reuse is not thread-safe).
+    private fun drawStatusIcon(iconValue: String, unit: String): IconCompat {
+        val size = 96
+        val bitmap = cachedBitmap ?: createBitmap(size, size, Bitmap.Config.ALPHA_8).also {
+            cachedBitmap = it
+            cachedCanvas = Canvas(it)
+        }
+        val canvas = cachedCanvas!!
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
         // Dynamic text size based on length
         // Balance: Value needs to be smaller to allow readable unit size
         val baseTextSize = if (iconValue.length >= 3 && !iconValue.contains(".")) 62f else 72f
         val unitTextSize = 42f
 
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = getStatusTypeface()
+        valuePaint.apply {
+            typeface = getStatusTypeface()
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             textSize = baseTextSize
             style = Paint.Style.FILL
         }
-
-        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = getStatusTypeface()
+        unitPaint.apply {
+            typeface = getStatusTypeface()
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             textSize = unitTextSize
@@ -171,30 +216,25 @@ object NotificationHelper {
         fitTextToWidth(unitPaint, unit, size * 0.92f)
 
         // 1. Get exact pixel-perfect boundaries
-        val vBounds = Rect()
-        valuePaint.getTextBounds(iconValue, 0, iconValue.length, vBounds)
-        val uBounds = Rect()
-        unitPaint.getTextBounds(unit, 0, unit.length, uBounds)
-
-        // 2. Calculate heights (using actual ink pixels)
+        valuePaint.getTextBounds(iconValue, 0, iconValue.length, valueBounds)
+        unitPaint.getTextBounds(unit, 0, unit.length, unitBounds)
+        val vBounds = valueBounds
+        val uBounds = unitBounds
         val vHeight = vBounds.height()
         val uHeight = uBounds.height()
 
-        // 3. Set spacing - smaller gap to fit larger text
+        // 2. Calculate heights (using actual ink pixels)
         val spacing = 4f
         val totalHeight = vHeight + uHeight + spacing
 
         val centerX = size / 2f
-        // Start drawing from vertical center - half total height
-        // No extra offset to maximize space
         val startY = (size - totalHeight) / 2f
 
-        // 4. Draw Value
-        // Align top of value to startY
+        // 3. Draw Value (align top of value to startY)
         val valueBaseline = startY - vBounds.top
         canvas.drawText(iconValue, centerX, valueBaseline, valuePaint)
 
-        // 5. Draw Unit (Immediately below the value's bottom edge)
+        // 4. Draw Unit (immediately below the value's bottom edge)
         val unitBaseline = valueBaseline + vBounds.bottom + spacing - uBounds.top
         canvas.drawText(unit, centerX, unitBaseline, unitPaint)
 

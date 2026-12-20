@@ -68,26 +68,4 @@ class GetMonthlyUsageUseCaseTest {
         }
     }
 
-    @Test
-    fun `getCurrentMonthTotal aggregates all records for the month`() = runTest {
-        val currentMonth = YearMonth.now().format(monthFormatter)
-        repository.monthlyUsageByMonth = mapOf(
-            currentMonth to listOf(
-                UsageInfo(date = "$currentMonth-01", wifiRxBytes = 100L, mobileTxBytes = 50L),
-                UsageInfo(date = "$currentMonth-02", wifiRxBytes = 200L, mobileTxBytes = 25L)
-            )
-        )
-
-        val total = useCase.getCurrentMonthTotal()
-
-        assertEquals(300L, total.wifiRxBytes)
-        assertEquals(75L, total.mobileTxBytes)
-    }
-
-    @Test
-    fun `getCurrentMonthTotal returns zeroed usage when there are no records`() = runTest {
-        val total = useCase.getCurrentMonthTotal()
-
-        assertEquals(0L, total.totalBytes)
-    }
 }

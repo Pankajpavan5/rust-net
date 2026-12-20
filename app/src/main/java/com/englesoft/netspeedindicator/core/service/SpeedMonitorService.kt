@@ -22,25 +22,25 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.englesoft.netspeedindicator.core.util.NotificationHelper
+import com.englesoft.netspeedindicator.core.util.RustBridge
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
 import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
-import com.englesoft.netspeedindicator.domain.usecase.GetCurrentSpeedUseCase
-import com.englesoft.netspeedindicator.domain.usecase.GetDailyUsageUseCase
-import com.englesoft.netspeedindicator.domain.usecase.SaveUsageUseCase
-import com.englesoft.netspeedindicator.core.util.FormatUtils
-import com.englesoft.netspeedindicator.core.util.NotificationHelper
-import com.englesoft.netspeedindicator.core.util.RustBridge
+import com.englesoft.netspeedindicator.domain.repository.SpeedRepository
+import com.englesoft.netspeedindicator.domain.repository.UsageRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -48,22 +48,39 @@ import javax.inject.Inject
 /**
  * Foreground service for real-time speed monitoring
  * Runs continuously and updates notification every second
+ *
+ * Concurrency (BUG-008/BUG-009): [lifecycleMutex] serializes every
+ * start/pause transition (check + cancelAndJoin + assign is atomic,
+ * so concurrent resumes cannot orphan a collector), and [stateMutex]
+ * serializes counter mutations, snapshots and saves (so a snapshot
+ * never straddles a tick or a session reset, and saves land in
+ * capture order). The collector holds [stateMutex] only around the
+ * mutation/snapshot; formatting and notification work use the
+ * immutable snapshot outside the lock.
  */
 @AndroidEntryPoint
 class SpeedMonitorService : Service() {
 
     companion object {
         private const val TAG = "SpeedMonitorService"
+
+        // IMP-007: hoisted formatters (thread-safe, immutable).
+        private val DATE_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+        // IMP-007: signal strength is throttled to at most one read
+        // per 5 s; the cached string is reused between reads.
+        private const val SIGNAL_REFRESH_MS = 5_000L
+        private const val FINAL_SAVE_TIMEOUT_MS = 2_000L
     }
 
+    // IMP-021: the 1-line delegate use cases were inlined; the
+    // repositories are injected directly.
     @Inject
-    lateinit var getCurrentSpeedUseCase: GetCurrentSpeedUseCase
+    lateinit var speedRepository: SpeedRepository
 
     @Inject
-    lateinit var getDailyUsageUseCase: GetDailyUsageUseCase
-
-    @Inject
-    lateinit var saveUsageUseCase: SaveUsageUseCase
+    lateinit var usageRepository: UsageRepository
 
     @Inject
     lateinit var trafficStateManager: TrafficStateManager
@@ -72,13 +89,30 @@ class SpeedMonitorService : Service() {
     lateinit var preferenceManager: PreferenceManager
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + Job())
+    private val lifecycleMutex = Mutex()
+    private val stateMutex = Mutex()
+
+    @Volatile
     private var monitoringJob: Job? = null
+
+    @Volatile
     private var foregroundStarted = false
+
+    @Volatile
     private var screenOn = true
 
-    // Screen off: stop TrafficStats polling entirely (job cancelled, not
-    // just ignored). Screen on / network back: restart, which reseeds the
-    // speed baseline and refreshes today's base from system stats.
+    @Volatile
+    private var showOnLockScreen = true
+
+    @Volatile
+    private var showUploadSpeed = false
+
+    private enum class TransportKind { WIFI, CELLULAR, OTHER }
+
+    // Screen off: stop TrafficStats polling entirely (job cancelled and
+    // joined, not just ignored). Screen on / network back: restart,
+    // which reseeds the speed baseline and refreshes today's base
+    // from system stats.
     // shortcut: status-bar visibility is not observable from a background
     // service without an overlay window; upgrade only if that appears.
     private val screenReceiver = object : BroadcastReceiver() {
@@ -110,40 +144,56 @@ class SpeedMonitorService : Service() {
         }
     }
 
+    /**
+     * Stops the collector, joins it, then saves an ordered snapshot.
+     * Runs as one lifecycle-serialized transition: no detached save
+     * launch, no mid-tick mutation after the reset (BUG-009).
+     */
     private fun pauseMonitoring(removeNotification: Boolean = false) {
-        monitoringJob?.cancel()
-        monitoringJob = null
-        trafficStateManager.updateSpeed(SpeedInfo())
-        // Last reliable persistence point before likely LMK; snapshot now so a
-        // fast resume cannot reset it (loadTodayUsage also saves before reset).
-        val snapshot = currentUsageSnapshot()
-        snapshot?.let { serviceScope.launch { saveUsageUseCase(it) } }
-        if (removeNotification) {
-            // A foreground service's notification must stay posted while foreground;
-            // show idle zeros instead of cancelling it.
-            val mobileTotal = (snapshot?.mobileRxBytes ?: 0L) + (snapshot?.mobileTxBytes ?: 0L)
-            val wifiTotal = (snapshot?.wifiRxBytes ?: 0L) + (snapshot?.wifiTxBytes ?: 0L)
-            notificationManager.notify(
-                NotificationHelper.NOTIFICATION_ID,
-                NotificationHelper.buildNotification(
-                    this, "0 B/s", null, "0 B/s",
-                    RustBridge.formatBytes(mobileTotal),
-                    RustBridge.formatBytes(wifiTotal),
-                    "", "0"
-                )
-            )
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                val oldJob = stateMutex.withLock {
+                    monitoringJob.also { monitoringJob = null }
+                }
+                oldJob?.cancelAndJoin()
+                trafficStateManager.updateSpeed(SpeedInfo())
+                trafficStateManager.endMonitoringSession()
+                val snapshot = stateMutex.withLock {
+                    val snap = currentUsageSnapshotLocked()
+                    if (snap != null) usageRepository.saveUsage(snap)
+                    snap
+                }
+                if (removeNotification) {
+                    postIdleNotification(snapshot)
+                }
+            }
         }
     }
 
     private fun resumeMonitoringIfForeground() {
-        if (foregroundStarted && screenOn && monitoringJob?.isActive != true) {
-            startMonitoring()
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                if (foregroundStarted && screenOn &&
+                    monitoringJob?.isActive != true
+                ) {
+                    startMonitoringLocked()
+                }
+            }
         }
     }
-    private var showOnLockScreen = true
-    private var showUploadSpeed = false
 
-    // Session tracking
+    /** Caller must hold [lifecycleMutex]. Joins the old collector before starting the new one. */
+    private suspend fun startMonitoringLocked() {
+        val oldJob = stateMutex.withLock {
+            monitoringJob.also { monitoringJob = null }
+        }
+        oldJob?.cancelAndJoin()
+        val job = serviceScope.launch { runMonitoringLoop() }
+        stateMutex.withLock { monitoringJob = job }
+    }
+
+    // ----- Session / base usage state (guarded by stateMutex) -----
+
     private var sessionRxBytes = 0L
     private var sessionTxBytes = 0L
 
@@ -160,6 +210,64 @@ class SpeedMonitorService : Service() {
     private var baseMobileRxBytes = 0L
     private var baseMobileTxBytes = 0L
 
+    // IMP-007: today's date string cached per day instead of
+    // rebuilding a formatter and re-formatting every tick. Only
+    // touched under stateMutex (collector tick / load).
+    private var cachedToday: LocalDate? = null
+    private var cachedTodayStr = ""
+
+    private fun todayStringLocked(): String {
+        val today = LocalDate.now()
+        if (today != cachedToday) {
+            cachedToday = today
+            cachedTodayStr = today.format(DATE_FORMATTER)
+        }
+        return cachedTodayStr
+    }
+
+    // ----- Notification de-duplication (IMP-009) -----
+
+    private val notificationKeyLock = Any()
+    private var lastNotificationKey: String? = null
+
+    /** Applies lock-screen visibility on BOTH active and idle paths (BUG-010). */
+    private fun postNotification(notification: Notification, key: String) {
+        notification.visibility =
+            if (showOnLockScreen) Notification.VISIBILITY_PUBLIC
+            else Notification.VISIBILITY_SECRET
+        val changed = synchronized(notificationKeyLock) {
+            if (lastNotificationKey == key) {
+                false
+            } else {
+                lastNotificationKey = key
+                true
+            }
+        }
+        if (changed) {
+            notificationManager.notify(NotificationHelper.NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun isDuplicateNotification(key: String): Boolean =
+        synchronized(notificationKeyLock) { lastNotificationKey == key }
+
+    private fun postIdleNotification(snapshot: UsageInfo?) {
+        // A foreground service's notification must stay posted while
+        // foreground; show idle zeros instead of cancelling it.
+        val mobileTotal = (snapshot?.mobileRxBytes ?: 0L) + (snapshot?.mobileTxBytes ?: 0L)
+        val wifiTotal = (snapshot?.wifiRxBytes ?: 0L) + (snapshot?.wifiTxBytes ?: 0L)
+        val notification = NotificationHelper.buildNotification(
+            this, "0 B/s", null, "0 B/s",
+            RustBridge.formatBytes(mobileTotal),
+            RustBridge.formatBytes(wifiTotal),
+            "", "0"
+        )
+        postNotification(
+            notification,
+            listOf("idle", mobileTotal, wifiTotal, showOnLockScreen).joinToString("\u0001")
+        )
+    }
+
     // System Services
     private lateinit var notificationManager: NotificationManager
     private lateinit var connectivityManager: ConnectivityManager
@@ -169,6 +277,9 @@ class SpeedMonitorService : Service() {
         NotificationHelper.createNotificationChannel(this)
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        // BUG-013: this only records that the service exists; the
+        // session clock/peak are stamped by beginMonitoringSession()
+        // on the active transition in runMonitoringLoop().
         trafficStateManager.setServiceRunning(true)
         // Service may start (boot/restart) while screen is already off and
         // never receive ACTION_SCREEN_OFF; sync initial state instead.
@@ -211,7 +322,14 @@ class SpeedMonitorService : Service() {
             ""
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(
+                this,
+                NotificationHelper.NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceCompat.startForeground(
                 this,
                 NotificationHelper.NOTIFICATION_ID,
@@ -224,116 +342,151 @@ class SpeedMonitorService : Service() {
 
         foregroundStarted = true
 
-        // Avoid resetting session/peak counters if monitoring is already active
-        // (onStartCommand can fire again from a redundant startService() call, e.g. on Activity recreation)
-        // Respect idle gates: screen-off or no-network starts resume via receiver/callback.
-        if (screenOn && connectivityManager.activeNetwork != null && monitoringJob?.isActive != true) {
-            startMonitoring()
+        // Avoid resetting session/peak counters if monitoring is already
+        // active (onStartCommand can fire again from a redundant
+        // startService() call, e.g. on Activity recreation). Respect
+        // idle gates: screen-off or no-network starts resume via
+        // receiver/callback.
+        if (screenOn && connectivityManager.activeNetwork != null) {
+            resumeMonitoringIfForeground()
         }
 
         return START_STICKY
     }
 
-    private fun startMonitoring() {
-        monitoringJob?.cancel()
-
-        monitoringJob = serviceScope.launch {
-            // Load today's usage from DB
-            loadTodayUsage()
-
-            // Start speed monitoring
-            getCurrentSpeedUseCase()
-                .catch { e ->
-                    Log.e(TAG, "Speed monitoring stream failed", e)
+    /**
+     * BUG-007: Android 15+ caps dataSync FGS at 6h/24h. Persist an
+     * ordered snapshot and stop promptly instead of letting the
+     * system kill the service with a RemoteServiceException.
+     * (Harmless no-op path under specialUse, which has no such cap.)
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout (type=$fgsType); saving and stopping")
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                val oldJob = stateMutex.withLock {
+                    monitoringJob.also { monitoringJob = null }
                 }
-                .collect { speed ->
-                    // 1. Update State Manager for Speed
-                    trafficStateManager.updateSpeed(speed)
-
-                    // Date rolled over while running: loadTodayUsage persists
-                    // yesterday's base+session, then loads today's base.
-                    val todayStr = LocalDate.now()
-                        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-                    if (hasBaseUsage && todayStr != baseDate) {
-                        loadTodayUsage()
-                    }
-
-                    // 2. Attribute usage to network type
-                    val isWifi = isWifiConnected()
-
-                    // Increment session counters
-                    sessionRxBytes += speed.downloadBytesPerSecond
-                    sessionTxBytes += speed.uploadBytesPerSecond
-
-                    if (isWifi) {
-                        sessionWifiRxBytes += speed.downloadBytesPerSecond
-                        sessionWifiTxBytes += speed.uploadBytesPerSecond
-                    } else {
-                        sessionMobileRxBytes += speed.downloadBytesPerSecond
-                        sessionMobileTxBytes += speed.uploadBytesPerSecond
-                    }
-
-                    // 3. Create Live Usage Model
-                    // Base + Session
-                    val liveUsage = UsageInfo(
-                        date = if (hasBaseUsage) baseDate else LocalDate.now()
-                            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd")),
-                        wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
-                        wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
-                        mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
-                        mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
-                    )
-
-                    // 4. Update State Manager for Usage (Syncs UI)
-                    trafficStateManager.updateDailyUsage(liveUsage)
-
-                    // 5. Format strings for Notification (Rust core via JNI bridge)
-                    val totalSpeedStr = RustBridge.formatSpeed(speed.totalBytesPerSecond)
-                    val downloadSpeedStr = RustBridge.formatSpeed(speed.downloadBytesPerSecond)
-                    val uploadSpeedStr =
-                        if (showUploadSpeed) RustBridge.formatSpeed(speed.uploadBytesPerSecond) else null
-
-                    val mobileUsageTotal = liveUsage.mobileRxBytes + liveUsage.mobileTxBytes
-                    val wifiUsageTotal = liveUsage.wifiRxBytes + liveUsage.wifiTxBytes
-
-                    val mobileUsageStr = RustBridge.formatBytes(mobileUsageTotal)
-                    val wifiUsageStr = RustBridge.formatBytes(wifiUsageTotal)
-
-                    // Format for Status Bar Icon (Compact)
-                    val speedValue = RustBridge.formatSpeedValue(speed.totalBytesPerSecond)
-                    val speedUnit = RustBridge.formatSpeedUnit(speed.totalBytesPerSecond)
-
-                    val signalStrength = getSignalStrength()
-
-                    // 6. Update Notification (Use notify, NOT startForeground repeatedly)
-                    val notification = NotificationHelper.buildNotification(
-                        this@SpeedMonitorService,
-                        downloadSpeedStr,
-                        uploadSpeedStr,
-                        totalSpeedStr,
-                        mobileUsageStr,
-                        wifiUsageStr,
-                        signalStrength,
-                        speedValue,
-                        speedUnit
-                    )
-                    notification.visibility =
-                        if (showOnLockScreen) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET
-                    notificationManager.notify(NotificationHelper.NOTIFICATION_ID, notification)
+                oldJob?.cancelAndJoin()
+                stateMutex.withLock {
+                    currentUsageSnapshotLocked()?.let { usageRepository.saveUsage(it) }
                 }
+                trafficStateManager.updateSpeed(SpeedInfo())
+                trafficStateManager.endMonitoringSession()
+            }
         }
-        // No periodic Room writes: today's base refreshes from system
-        // stats on each start/resume, live delta stays in memory, and
-        // saveCurrentUsage() runs once from onDestroy. History loads
-        // also sync from NetworkStatsManager on demand.
+        stopSelf(startId)
     }
 
-    private suspend fun loadTodayUsage() {
+    private suspend fun runMonitoringLoop() {
+        // Load today's usage from DB (persists the previous delta and
+        // resets the session counters under stateMutex).
+        loadTodayUsage()
+        // BUG-013: stamp the session clock only now, on this active
+        // transition — onCreate/boot/screen-off idle time never counts.
+        trafficStateManager.beginMonitoringSession()
+
+        speedRepository.observeSpeed()
+            .catch { e ->
+                Log.e(TAG, "Speed monitoring stream failed", e)
+            }
+            .collect { speed -> onSpeedSample(speed) }
+    }
+
+    private suspend fun onSpeedSample(speed: SpeedInfo) {
+        // One NetworkCapabilities snapshot per tick (IMP-007), also
+        // used to classify the transport consistently (BUG-011).
+        val capabilities = activeCapabilities()
+        val transport = classifyTransport(capabilities)
+
+        // 1. Mutate counters and snapshot atomically (BUG-009).
+        val liveUsage = stateMutex.withLock {
+            // Date rolled over while running: loadTodayUsageLocked
+            // persists yesterday's base+session, then loads today's base.
+            val todayStr = todayStringLocked()
+            if (hasBaseUsage && todayStr != baseDate) {
+                loadTodayUsageLocked()
+            }
+
+            trafficStateManager.updateSpeed(speed)
+
+            sessionRxBytes += speed.downloadBytesPerSecond
+            sessionTxBytes += speed.uploadBytesPerSecond
+            when (transport) {
+                TransportKind.WIFI -> {
+                    sessionWifiRxBytes += speed.downloadBytesPerSecond
+                    sessionWifiTxBytes += speed.uploadBytesPerSecond
+                }
+                TransportKind.CELLULAR -> {
+                    sessionMobileRxBytes += speed.downloadBytesPerSecond
+                    sessionMobileTxBytes += speed.uploadBytesPerSecond
+                }
+                // Ethernet/VPN/Bluetooth/other: counted in the raw
+                // session totals only, never misbucketed as mobile.
+                TransportKind.OTHER -> Unit
+            }
+
+            currentUsageSnapshotLocked()
+                ?: UsageInfo(date = todayStringLocked())
+        }
+
+        // 2. Update State Manager for Usage (Syncs UI)
+        trafficStateManager.updateDailyUsage(liveUsage)
+
+        // 3. Format strings for the notification (Rust core via JNI).
+        // IMP-007/IMP-008: the total is derived from the value/unit
+        // parts fetched once (no third formatSpeed(total) JNI call,
+        // and no total string at all when the upload branch of the
+        // title is shown).
+        val totalSpeed = speed.totalBytesPerSecond
+        val speedValue = RustBridge.formatSpeedValue(totalSpeed)
+        val speedUnit = RustBridge.formatSpeedUnit(totalSpeed)
+        val totalSpeedStr =
+            if (showUploadSpeed) "" else "$speedValue $speedUnit"
+        val downloadSpeedStr = RustBridge.formatSpeed(speed.downloadBytesPerSecond)
+        val uploadSpeedStr =
+            if (showUploadSpeed) RustBridge.formatSpeed(speed.uploadBytesPerSecond) else null
+
+        val mobileUsageStr =
+            RustBridge.formatBytes(liveUsage.mobileRxBytes + liveUsage.mobileTxBytes)
+        val wifiUsageStr =
+            RustBridge.formatBytes(liveUsage.wifiRxBytes + liveUsage.wifiTxBytes)
+
+        val signalStrength = getSignalStrength(capabilities, transport)
+
+        // 4. Post only when something visible changed (IMP-009);
+        // postNotification applies visibility on this path too (BUG-010).
+        val key = listOf(
+            downloadSpeedStr, uploadSpeedStr.orEmpty(), totalSpeedStr,
+            mobileUsageStr, wifiUsageStr, signalStrength,
+            speedValue, speedUnit, showOnLockScreen.toString()
+        ).joinToString("\u0001")
+        if (isDuplicateNotification(key)) return
+
+        val notification = NotificationHelper.buildNotification(
+            this@SpeedMonitorService,
+            downloadSpeedStr,
+            uploadSpeedStr,
+            totalSpeedStr,
+            mobileUsageStr,
+            wifiUsageStr,
+            signalStrength,
+            speedValue,
+            speedUnit
+        )
+        postNotification(notification, key)
+    }
+
+    private suspend fun loadTodayUsage() =
+        stateMutex.withLock { loadTodayUsageLocked() }
+
+    /** Caller must hold [stateMutex]. */
+    private suspend fun loadTodayUsageLocked() {
         // Persist delta since last load before the session reset below; without
         // usage permission Room is the only source, so resumes would discard it.
-        saveCurrentUsage()
-        val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-        val loaded = getDailyUsageUseCase.getByDate(todayStr)
+        currentUsageSnapshotLocked()?.let { usageRepository.saveUsage(it) }
+        val todayStr = todayStringLocked()
+        val loaded = usageRepository.getUsageByDate(todayStr)
         baseDate = loaded?.date ?: todayStr
         baseWifiRxBytes = loaded?.wifiRxBytes ?: 0L
         baseWifiTxBytes = loaded?.wifiTxBytes ?: 0L
@@ -349,72 +502,75 @@ class SpeedMonitorService : Service() {
         sessionMobileTxBytes = 0L
     }
 
-    private fun currentUsageSnapshot(): UsageInfo? {
+    /** Caller must hold [stateMutex]; returns a consistent Base+Session copy. */
+    private fun currentUsageSnapshotLocked(): UsageInfo? {
         // Do not save if base usage is not loaded yet
         if (!hasBaseUsage) return null
 
-        // Create current total model (Base + Session)
         return UsageInfo(
             date = baseDate,
             wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
             wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
             mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
-            mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
+            mobileTxBytes = baseMobileRxBytes + sessionMobileTxBytes
         )
     }
 
-    private suspend fun saveCurrentUsage() {
-        // We do NOT reset session counters here to avoid race conditions with the collector
-        // Save to DB (Overwrite existing record for this date)
-        currentUsageSnapshot()?.let { saveUsageUseCase(it) }
+    private fun activeCapabilities(): NetworkCapabilities? =
+        connectivityManager.activeNetwork
+            ?.let { connectivityManager.getNetworkCapabilities(it) }
 
-        // Note: We do NOT update the base snapshot to currentTotalUsage and reset session.
-        // We keep the base snapshot at start and session as "delta since start".
-        // This is thread-safe(r) because only the collector writes to session counters.
+    /** BUG-011: classify from the single snapshot; only WIFI/CELLULAR get buckets. */
+    private fun classifyTransport(
+        capabilities: NetworkCapabilities?
+    ): TransportKind = when {
+        capabilities == null -> TransportKind.OTHER
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+            TransportKind.WIFI
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+            TransportKind.CELLULAR
+        else -> TransportKind.OTHER
     }
 
-    private fun isWifiConnected(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
+    // IMP-007: signal reads throttled; WifiManager looked up once.
+    private var cachedSignal = ""
+    private var lastSignalReadElapsedMs = 0L
+    private var cachedWifiManager: WifiManager? = null
 
-    private fun getSignalStrength(): String {
+    @Suppress("DEPRECATION")
+    private fun getSignalStrength(
+        capabilities: NetworkCapabilities?,
+        transport: TransportKind
+    ): String {
+        if (transport != TransportKind.WIFI) {
+            cachedSignal = ""
+            return ""
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSignalReadElapsedMs < SIGNAL_REFRESH_MS) {
+            return cachedSignal
+        }
+        lastSignalReadElapsedMs = now
         try {
-            if (isWifiConnected()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    // Android 12+ - Use ConnectivityManager
-                    val network = connectivityManager.activeNetwork
-                    val networkCapabilities = connectivityManager.getNetworkCapabilities(network)
-
-                    if (networkCapabilities != null && networkCapabilities.hasTransport(
-                            NetworkCapabilities.TRANSPORT_WIFI
-                        )
-                    ) {
-                        val wifiInfo = networkCapabilities.transportInfo as? WifiInfo
-                        wifiInfo?.let {
-                            val rssi = it.rssi
-                            val percentage = calculatePercentage(rssi)
-                            return "$percentage%"
-                        }
-                    }
-                } else {
-                    // Below Android 12 - Use WifiManager
-                    @Suppress("DEPRECATION")
-                    val wifiManager =
-                        applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-
-                    @Suppress("DEPRECATION")
-                    val info = wifiManager.connectionInfo
-                    val rssi = info.rssi
-                    val percentage = calculatePercentage(rssi)
-                    return "$percentage%"
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val wifiInfo = capabilities?.transportInfo as? WifiInfo
+                wifiInfo?.let { "${calculatePercentage(it.rssi)}%" } ?: ""
+            } else {
+                val wifiManager = cachedWifiManager ?: run {
+                    (applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager)
+                        .also { cachedWifiManager = it }
                 }
+                wifiManager?.connectionInfo?.let {
+                    "${calculatePercentage(it.rssi)}%"
+                } ?: ""
             }
+            cachedSignal = result
+            return result
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read signal strength", e)
+            cachedSignal = ""
+            return ""
         }
-        return ""
     }
 
     private fun calculatePercentage(rssi: Int): Int {
@@ -479,16 +635,29 @@ class SpeedMonitorService : Service() {
         } catch (_: IllegalArgumentException) {
             // Not registered (onCreate did not finish); nothing to undo.
         }
-        monitoringJob?.cancel()
 
-        // Final save must finish before teardown; a detached launch races process exit.
-        runBlocking {
-            monitoringJob?.join()
-            saveCurrentUsage()
-            trafficStateManager.setServiceRunning(false)
+        // BUG-012: never runBlocking{join()} on the main thread (the
+        // collector may be blocked in a binder call that cancel()
+        // cannot interrupt -> teardown ANR). Cancel, then do a
+        // bounded ordered snapshot+save on serviceScope; the scope
+        // is cancelled only after that final write completes.
+        val jobToStop = monitoringJob
+        jobToStop?.cancel()
+        serviceScope.launch {
+            try {
+                withTimeoutOrNull(FINAL_SAVE_TIMEOUT_MS) { jobToStop?.join() }
+                lifecycleMutex.withLock {
+                    stateMutex.withLock { monitoringJob = null }
+                    trafficStateManager.updateSpeed(SpeedInfo())
+                    val snapshot = stateMutex.withLock { currentUsageSnapshotLocked() }
+                    if (snapshot != null) usageRepository.saveUsage(snapshot)
+                    trafficStateManager.setServiceRunning(false)
+                    trafficStateManager.endMonitoringSession()
+                }
+            } finally {
+                serviceScope.cancel()
+            }
         }
-
-        serviceScope.cancel()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

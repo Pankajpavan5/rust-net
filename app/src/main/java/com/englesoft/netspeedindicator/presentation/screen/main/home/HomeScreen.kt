@@ -1,5 +1,6 @@
 package com.englesoft.netspeedindicator.presentation.screen.main.home
 
+import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
 import android.app.Activity
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -25,17 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.DataUsage
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.SignalCellularAlt
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +33,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,19 +70,22 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // IMP-015: hoist the event handler so it is not recreated (and
+    // does not restart) on every recomposition.
+    val onEvent = remember(viewModel) { viewModel::onEvent }
     val context = LocalContext.current
 
     // Handle activity finish
     LaunchedEffect(uiState.shouldFinishActivity) {
         if (uiState.shouldFinishActivity) {
             (context as? Activity)?.finishAffinity()
-            viewModel.onEvent(HomeUiEvent.OnActivityFinished)
+            onEvent(HomeUiEvent.OnActivityFinished)
         }
     }
 
     HomeScreenContent(
         uiState = uiState,
-        onEvent = viewModel::onEvent
+        onEvent = onEvent
     )
 }
 
@@ -99,6 +95,21 @@ private fun HomeScreenContent(
     onEvent: (HomeUiEvent) -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
+
+    // IMP-016: a single shared blink transition for every dot on
+    // this screen (was one infinite transition per dot). Its value
+    // is read inside drawBehind{} in BlinkingDot, so animation
+    // invalidates drawing only, never recomposition.
+    val blinkAlpha = rememberInfiniteTransition(label = "BlinkShared")
+        .animateFloat(
+            initialValue = 1f,
+            targetValue = 0.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "Alpha"
+        )
 
     if (uiState.showStopDialog) {
         StopMonitoringDialog(
@@ -113,7 +124,7 @@ private fun HomeScreenContent(
                 title = stringResource(R.string.dashboard),
                 subTitle = stringResource(R.string.real_time_monitor),
                 showTrailingIcon = true,
-                trailingIcon = Icons.Default.PowerSettingsNew,
+                trailingIcon = FilledIcons.PowerSettingsNew,
                 onTrailingIconClick = { onEvent(HomeUiEvent.OnStopClick) }
             )
         },
@@ -130,7 +141,8 @@ private fun HomeScreenContent(
             CurrentSpeedCard(
                 currentSpeed = uiState.currentSpeed,
                 peakSpeed = uiState.peakSpeed,
-                sessionDurationSeconds = uiState.sessionDurationSeconds
+                sessionDurationSeconds = uiState.sessionDurationSeconds,
+                blinkAlpha = blinkAlpha
             )
 
             Column(
@@ -164,7 +176,8 @@ private fun HomeScreenContent(
                 }
 
                 TotalUsageCard(
-                    todayUsage = uiState.todayUsage
+                    todayUsage = uiState.todayUsage,
+                    blinkAlpha = blinkAlpha
                 )
 
                 Row(
@@ -175,14 +188,14 @@ private fun HomeScreenContent(
                         modifier = Modifier.weight(1f),
                         usage = uiState.todayUsage.totalDownloadBytes,
                         title = stringResource(R.string.download),
-                        icon = Icons.Default.Download,
+                        icon = FilledIcons.Download,
                         accentColor = Color(0xFF3B82F6) // Blue
                     )
                     UsageCard(
                         modifier = Modifier.weight(1f),
                         usage = uiState.todayUsage.totalUploadBytes,
                         title = stringResource(R.string.upload),
-                        icon = Icons.Default.Upload,
+                        icon = FilledIcons.Upload,
                         accentColor = Color(0xFF10B981) // Emerald
                     )
                 }
@@ -195,14 +208,14 @@ private fun HomeScreenContent(
                         modifier = Modifier.weight(1f),
                         usage = uiState.todayUsage.mobileTotalBytes,
                         title = stringResource(R.string.mobile),
-                        icon = Icons.Default.SignalCellularAlt,
+                        icon = FilledIcons.SignalCellularAlt,
                         accentColor = Color(0xFFF59E0B) // Amber
                     )
                     UsageCard(
                         modifier = Modifier.weight(1f),
                         usage = uiState.todayUsage.wifiTotalBytes,
                         title = stringResource(R.string.wifi),
-                        icon = Icons.Default.Wifi,
+                        icon = FilledIcons.Wifi,
                         accentColor = Color(0xFF6366F1) // Indigo
                     )
                 }
@@ -217,11 +230,20 @@ private fun HomeScreenContent(
 private fun CurrentSpeedCard(
     currentSpeed: SpeedInfo,
     peakSpeed: Long,
-    sessionDurationSeconds: Long
+    sessionDurationSeconds: Long,
+    blinkAlpha: State<Float>
 ) {
     val totalSpeed = currentSpeed.totalBytesPerSecond
     val downloadSpeed = currentSpeed.downloadBytesPerSecond
     val uploadSpeed = currentSpeed.uploadBytesPerSecond
+
+    // IMP-015: formatted strings cached per value instead of
+    // reformatting on every recomposition of the card.
+    val totalValue = remember(totalSpeed) { FormatUtils.formatSpeedValue(totalSpeed) }
+    val totalUnit = remember(totalSpeed) { FormatUtils.formatSpeedUnit(totalSpeed) }
+    val downloadText = remember(downloadSpeed) { FormatUtils.formatSpeed(downloadSpeed) }
+    val uploadText = remember(uploadSpeed) { FormatUtils.formatSpeed(uploadSpeed) }
+    val peakText = remember(peakSpeed) { FormatUtils.formatSpeed(peakSpeed) }
 
     Box(
         modifier = Modifier
@@ -250,7 +272,7 @@ private fun CurrentSpeedCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BlinkingDot()
+                    BlinkingDot(blinkAlpha)
                     Text(
                         text = stringResource(R.string.live_session),
                         fontSize = 12.sp,
@@ -287,7 +309,7 @@ private fun CurrentSpeedCard(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
-                                append(FormatUtils.formatSpeedValue(totalSpeed))
+                                append(totalValue)
                             }
                             append(" ")
                             withStyle(
@@ -297,7 +319,7 @@ private fun CurrentSpeedCard(
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
                                 )
                             ) {
-                                append(FormatUtils.formatSpeedUnit(totalSpeed))
+                                append(totalUnit)
                             }
                         },
                         fontFamily = OutfitFontFamily
@@ -317,7 +339,7 @@ private fun CurrentSpeedCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Speed,
+                        imageVector = FilledIcons.Speed,
                         contentDescription = "Speed",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(24.dp)
@@ -334,10 +356,10 @@ private fun CurrentSpeedCard(
                 GlassPanelStat(
                     modifier = Modifier.weight(1f),
                     label = stringResource(R.string.download),
-                    value = FormatUtils.formatSpeed(downloadSpeed),
+                    value = downloadText,
                     icon = {
                         Icon(
-                            Icons.Default.ArrowDownward,
+                            FilledIcons.ArrowDownward,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp)
@@ -347,10 +369,10 @@ private fun CurrentSpeedCard(
                 GlassPanelStat(
                     modifier = Modifier.weight(1f),
                     label = stringResource(R.string.upload),
-                    value = FormatUtils.formatSpeed(uploadSpeed),
+                    value = uploadText,
                     icon = {
                         Icon(
-                            Icons.Default.ArrowUpward,
+                            FilledIcons.ArrowUpward,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp)
@@ -368,10 +390,10 @@ private fun CurrentSpeedCard(
                 GlassPanelStat(
                     modifier = Modifier.weight(1f),
                     label = stringResource(R.string.peak),
-                    value = FormatUtils.formatSpeed(peakSpeed),
+                    value = peakText,
                     icon = {
                         Icon(
-                            Icons.Default.Speed,
+                            FilledIcons.Speed,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp)
@@ -381,10 +403,10 @@ private fun CurrentSpeedCard(
                 GlassPanelStat(
                     modifier = Modifier.weight(1f),
                     label = stringResource(R.string.time),
-                    value = FormatUtils.formatDuration(sessionDurationSeconds),
+                    value = sessionDurationText(sessionDurationSeconds),
                     icon = {
                         Icon(
-                            Icons.Default.Timer,
+                            FilledIcons.Timer,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp)
@@ -444,27 +466,27 @@ private fun GlassPanelStat(
 
 @Composable
 private fun BlinkingDot(
+    blinkAlpha: State<Float>,
     color: Color = MaterialTheme.colorScheme.onPrimary
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "BlinkingDot")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "Alpha"
-    )
-
+    // IMP-016: alpha is read in drawBehind{} (draw phase only), so
+    // the 60-120 Hz blink never recomposes this or any parent.
     Box(
         modifier = Modifier
             .size(8.dp)
             .clip(CircleShape)
-            .background(color)
-            .alpha(alpha)
+            .drawBehind {
+                drawCircle(color = color, alpha = blinkAlpha.value)
+            }
     )
 }
+
+/** IMP-015: session timer text isolated in a leaf, cached per second value. */
+@Composable
+private fun sessionDurationText(sessionDurationSeconds: Long): String =
+    remember(sessionDurationSeconds) {
+        FormatUtils.formatDuration(sessionDurationSeconds)
+    }
 
 @Composable
 private fun AudioWaveBars() {
@@ -489,9 +511,12 @@ private fun AudioWaveBars() {
 
 @Composable
 private fun TotalUsageCard(
-    todayUsage: UsageInfo
+    todayUsage: UsageInfo,
+    blinkAlpha: State<Float>
 ) {
     val totalBytes = todayUsage.totalBytes
+    val totalValue = remember(totalBytes) { FormatUtils.formatBytesValue(totalBytes) }
+    val totalUnit = remember(totalBytes) { FormatUtils.formatBytesUnit(totalBytes) }
     val uploadBytes = todayUsage.totalUploadBytes
     val downloadBytes = todayUsage.totalDownloadBytes
 
@@ -539,7 +564,7 @@ private fun TotalUsageCard(
                             .padding(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DataUsage,
+                            imageVector = FilledIcons.DataUsage,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -568,7 +593,7 @@ private fun TotalUsageCard(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                         ) {
-                            append(FormatUtils.formatBytesValue(totalBytes))
+                            append(totalValue)
                         }
                         append(" ")
                         withStyle(
@@ -578,7 +603,7 @@ private fun TotalUsageCard(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         ) {
-                            append(FormatUtils.formatBytesUnit(totalBytes))
+                            append(totalUnit)
                         }
                     },
                     fontFamily = OutfitFontFamily
@@ -591,6 +616,7 @@ private fun TotalUsageCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     BlinkingDot(
+                        blinkAlpha = blinkAlpha,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
@@ -665,6 +691,9 @@ fun UsageCard(
     icon: ImageVector,
     accentColor: Color
 ) {
+    val usageValue = remember(usage) { FormatUtils.formatBytesValue(usage) }
+    val usageUnit = remember(usage) { FormatUtils.formatBytesUnit(usage) }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
@@ -715,7 +744,7 @@ fun UsageCard(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     ) {
-                        append(FormatUtils.formatBytesValue(usage))
+                        append(usageValue)
                     }
                     append(" ")
                     withStyle(
@@ -725,7 +754,7 @@ fun UsageCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     ) {
-                        append(FormatUtils.formatBytesUnit(usage))
+                        append(usageUnit)
                     }
                 },
                 fontFamily = OutfitFontFamily

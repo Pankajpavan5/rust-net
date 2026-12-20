@@ -1,5 +1,8 @@
 package com.englesoft.netspeedindicator.domain.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class UsageInfo(
     val date: String = "", // Format: yyyy-MM-dd
     val wifiRxBytes: Long = 0L, // Wi-Fi received bytes

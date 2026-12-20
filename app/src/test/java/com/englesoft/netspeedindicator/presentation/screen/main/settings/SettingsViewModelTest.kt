@@ -44,6 +44,7 @@ class SettingsViewModelTest {
         assertTrue(state.dynamicColor)
         assertTrue(state.lockScreenNotification)
         assertFalse(state.showUploadSpeed)
+        assertEquals(1, state.pollingIntervalSeconds)
         // A fresh, unconfigured Robolectric device has neither permission granted
         // nor a recognized OEM auto-start manager.
         assertFalse(state.hasUsagePermission)
@@ -80,6 +81,22 @@ class SettingsViewModelTest {
 
         viewModel.onEvent(SettingsUiEvent.OnNotificationBarChanged(true))
         assertTrue(viewModel.uiState.value.showUploadSpeed)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `OnPollingIntervalCycle advances 1s to 2s to 3s and wraps`() = runTest {
+        val collectJob = launch { viewModel.uiState.collect {} }
+
+        viewModel.onEvent(SettingsUiEvent.OnPollingIntervalCycle)
+        assertEquals(2, viewModel.uiState.value.pollingIntervalSeconds)
+
+        viewModel.onEvent(SettingsUiEvent.OnPollingIntervalCycle)
+        assertEquals(3, viewModel.uiState.value.pollingIntervalSeconds)
+
+        viewModel.onEvent(SettingsUiEvent.OnPollingIntervalCycle)
+        assertEquals(1, viewModel.uiState.value.pollingIntervalSeconds)
 
         collectJob.cancel()
     }

@@ -5,6 +5,7 @@ data class SettingsUiState(
     val dynamicColor: Boolean = true,
     val lockScreenNotification: Boolean = true,
     val showUploadSpeed: Boolean = false,
+    val pollingIntervalSeconds: Int = 1, // 1, 2 or 3
     val hasUsagePermission: Boolean = false,
     val isBatteryOptimizationDisabled: Boolean = false,
     val isAutoStartAvailable: Boolean = false

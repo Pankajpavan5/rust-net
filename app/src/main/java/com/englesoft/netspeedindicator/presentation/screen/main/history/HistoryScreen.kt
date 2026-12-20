@@ -1,5 +1,7 @@
 package com.englesoft.netspeedindicator.presentation.screen.main.history
 
+import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
+import com.englesoft.netspeedindicator.presentation.theme.icons.OutlinedIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,11 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SignalCellularAlt
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +49,18 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// IMP-012: hoisted formatters; created once instead of per row/tick.
+private val MONTH_DAY_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d", Locale.US)
+private val MONTH_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM", Locale.US)
+private val DAY_OF_MONTH_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd", Locale.US)
+private val WEEKDAY_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEE", Locale.US)
+private val YEAR_MONTH_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
@@ -73,38 +82,66 @@ private fun HistoryScreenContent(
     val dailyUsage = uiState.dailyUsage
     val isLoading = uiState.isLoading
     val selectedMonthIndex = uiState.selectedMonthIndex
+    // IMP-012: resolved once here and passed to rows instead of
+    // LocalDate.now() per row.
+    val today = LocalDate.now()
 
     val targetMonthPrefix = remember(selectedMonthIndex) {
         YearMonth.now().minusMonths(selectedMonthIndex.toLong())
-            .format(DateTimeFormatter.ofPattern("yyyy-MM"))
+            .format(YEAR_MONTH_FORMATTER)
     }
 
-    val (thisMonthUsage, dateRangeStr) = remember(dailyUsage, targetMonthPrefix) {
-        val monthUsages = dailyUsage.filter { it.date.startsWith(targetMonthPrefix) }
-
-        val total = UsageInfo(
+    // BUG-017: index 3 ("Last 3 Months") loads three months of rows,
+    // so filtering by minusMonths(3) matched nothing (0 B totals).
+    // Sum every loaded row instead; other indices keep the
+    // single-month prefix filter.
+    val thisMonthUsage = remember(dailyUsage, targetMonthPrefix, selectedMonthIndex) {
+        val rangedUsages = if (selectedMonthIndex == 3) {
+            dailyUsage
+        } else {
+            dailyUsage.filter { it.date.startsWith(targetMonthPrefix) }
+        }
+        UsageInfo(
             date = "Total",
-            wifiRxBytes = monthUsages.sumOf { it.wifiRxBytes },
-            wifiTxBytes = monthUsages.sumOf { it.wifiTxBytes },
-            mobileRxBytes = monthUsages.sumOf { it.mobileRxBytes },
-            mobileTxBytes = monthUsages.sumOf { it.mobileTxBytes }
+            wifiRxBytes = rangedUsages.sumOf { it.wifiRxBytes },
+            wifiTxBytes = rangedUsages.sumOf { it.wifiTxBytes },
+            mobileRxBytes = rangedUsages.sumOf { it.mobileRxBytes },
+            mobileTxBytes = rangedUsages.sumOf { it.mobileTxBytes }
         )
+    }
 
-        val rangeStr = try {
-            val yearMonth = YearMonth.parse(targetMonthPrefix)
-            val startOfMonth = yearMonth.atDay(1)
-            val endOfMonth =
-                if (selectedMonthIndex == 0) LocalDate.now() else yearMonth.atEndOfMonth()
-
-            val formatter = DateTimeFormatter.ofPattern("MMM 1 - MMM dd", Locale.US)
-            val startFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
-            val endFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
-            "${startOfMonth.format(startFormatter)} - ${endOfMonth.format(endFormatter)}"
+    // IMP-012: the range depends only on the selected window and the
+    // loaded list bounds (yyyy-MM-dd sorts lexicographically), so it
+    // is not recomputed on every live-usage tick. For index 3 the
+    // range spans the loaded min..max dates (BUG-017).
+    val firstLoadedDate = dailyUsage.firstOrNull()?.date
+    val lastLoadedDate = dailyUsage.lastOrNull()?.date
+    val dateRangeStr = remember(
+        selectedMonthIndex, targetMonthPrefix, firstLoadedDate, lastLoadedDate
+    ) {
+        try {
+            if (selectedMonthIndex == 3) {
+                val dates = listOfNotNull(firstLoadedDate, lastLoadedDate)
+                if (dates.isEmpty()) {
+                    ""
+                } else {
+                    val minDate = LocalDate.parse(dates.min())
+                    val maxDate = LocalDate.parse(dates.max())
+                    "${minDate.format(MONTH_DAY_FORMATTER)} - " +
+                        "${maxDate.format(MONTH_DAY_FORMATTER)}"
+                }
+            } else {
+                val yearMonth = YearMonth.parse(targetMonthPrefix)
+                val startOfMonth = yearMonth.atDay(1)
+                val endOfMonth =
+                    if (selectedMonthIndex == 0) LocalDate.now()
+                    else yearMonth.atEndOfMonth()
+                "${startOfMonth.format(MONTH_DAY_FORMATTER)} - " +
+                    "${endOfMonth.format(MONTH_DAY_FORMATTER)}"
+            }
         } catch (e: Exception) {
             ""
         }
-
-        Pair(total, rangeStr)
     }
 
     Scaffold(
@@ -190,8 +227,11 @@ private fun HistoryScreenContent(
                                     bottom = 140.dp
                                 )
                             ) {
-                                items(dailyUsage) { usage ->
-                                    UsageRow(usage = usage)
+                                items(
+                                    items = dailyUsage,
+                                    key = { it.date }
+                                ) { usage ->
+                                    UsageRow(usage = usage, today = today)
                                 }
                             }
                         }
@@ -293,7 +333,7 @@ private fun HistoryScreenContent(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Default.SignalCellularAlt,
+                                        imageVector = FilledIcons.SignalCellularAlt,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(14.dp)
@@ -319,7 +359,7 @@ private fun HistoryScreenContent(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Default.Wifi,
+                                        imageVector = FilledIcons.Wifi,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(14.dp)
@@ -399,7 +439,7 @@ fun TableHeader() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Default.SignalCellularAlt,
+                FilledIcons.SignalCellularAlt,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(14.dp)
@@ -421,7 +461,7 @@ fun TableHeader() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Default.Wifi,
+                FilledIcons.Wifi,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(14.dp)
@@ -443,7 +483,7 @@ fun TableHeader() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Outlined.DonutLarge,
+                OutlinedIcons.DonutLarge,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(14.dp)
@@ -461,9 +501,27 @@ fun TableHeader() {
 }
 
 @Composable
-fun UsageRow(usage: UsageInfo) {
-    val dateParts = formatDateParts(usage.date)
-    val dayOfWeek = formatDayOfWeek(usage.date)
+fun UsageRow(usage: UsageInfo, today: LocalDate = LocalDate.now()) {
+    // IMP-012: parse the row date once; reuse for weekday/month/day.
+    val parsedDate = remember(usage.date) {
+        try {
+            LocalDate.parse(usage.date)
+        } catch (e: Exception) {
+            null
+        }
+    }
+    val dateParts = if (parsedDate != null) {
+        parsedDate.format(MONTH_FORMATTER) to
+            parsedDate.format(DAY_OF_MONTH_FORMATTER)
+    } else {
+        "" to usage.date
+    }
+    val dayOfWeek = when {
+        parsedDate == null -> usage.date
+        parsedDate == today -> "Today"
+        parsedDate == today.minusDays(1) -> "Yesterday"
+        else -> parsedDate.format(WEEKDAY_FORMATTER)
+    }
 
     Row(
         modifier = Modifier
@@ -524,36 +582,6 @@ fun UsageRow(usage: UsageInfo) {
         thickness = 1.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
     )
-}
-
-private fun formatDayOfWeek(dateString: String): String {
-    if (dateString == "This Month" || dateString == "Today" || dateString == "Yesterday") return dateString
-    return try {
-        val date = LocalDate.parse(dateString)
-        val today = LocalDate.now()
-        when (date) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> date.format(DateTimeFormatter.ofPattern("EEE", Locale.US))
-        }
-    } catch (e: Exception) {
-        dateString
-    }
-}
-
-private fun formatDateParts(dateString: String): Pair<String, String> {
-    if (dateString == "This Month" || dateString == "Today" || dateString == "Yesterday") return Pair(
-        "",
-        dateString
-    )
-    return try {
-        val date = LocalDate.parse(dateString)
-        val month = date.format(DateTimeFormatter.ofPattern("MMM", Locale.US))
-        val day = date.format(DateTimeFormatter.ofPattern("dd"))
-        Pair(month, day)
-    } catch (e: Exception) {
-        Pair("", dateString)
-    }
 }
 
 // Delegates to FormatUtils so byte formatting is consistent with the Home screen

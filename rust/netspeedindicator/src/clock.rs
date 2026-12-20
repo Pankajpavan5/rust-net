@@ -2,7 +2,7 @@
 //! `SystemClock.elapsedRealtime()` and `LocalDate.now()`.
 
 use crate::date::{format_date, Date};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Time source. Implementations are supplied by the platform (Android)
@@ -49,9 +49,7 @@ impl Clock for SystemClock {
     }
 
     fn now_millis(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        millis_since_epoch(SystemTime::now())
     }
 
     fn today(&self) -> String {
@@ -60,12 +58,23 @@ impl Clock for SystemClock {
     }
 }
 
+/// Epoch milliseconds for a `SystemTime`, preserving pre-epoch
+/// (negative) times instead of collapsing them to 0 (BUG-021:
+/// `duration_since` errors before 1970). Saturates at `i64` bounds.
+fn millis_since_epoch(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(e) => i64::try_from(e.duration().as_millis())
+            .map_or(i64::MIN, |v: i64| v.saturating_neg()),
+    }
+}
+
 /// Deterministic clock for tests and as a fixed platform value.
 #[derive(Debug)]
 pub struct FixedClock {
     elapsed_ms: Cell<i64>,
     now_ms: Cell<i64>,
-    today: String,
+    today: RefCell<String>,
 }
 
 impl FixedClock {
@@ -74,7 +83,7 @@ impl FixedClock {
         Self {
             elapsed_ms: Cell::new(elapsed_ms),
             now_ms: Cell::new(now_millis),
-            today: today.into(),
+            today: RefCell::new(today.into()),
         }
     }
 
@@ -86,6 +95,12 @@ impl FixedClock {
     /// Replaces the wall-clock reading.
     pub fn set_now_millis(&self, now_millis: i64) {
         self.now_ms.set(now_millis);
+    }
+
+    /// Replaces today's date (`yyyy-MM-dd`), e.g. to simulate a
+    /// midnight rollover without rebuilding the fixture (IMP-024).
+    pub fn set_today(&self, today: impl Into<String>) {
+        self.today.replace(today.into());
     }
 }
 
@@ -99,6 +114,31 @@ impl Clock for FixedClock {
     }
 
     fn today(&self) -> String {
-        self.today.clone()
+        self.today.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn pre_epoch_times_stay_negative() {
+        let before = UNIX_EPOCH - Duration::from_millis(1_500);
+        assert_eq!(millis_since_epoch(before), -1_500);
+        let after = UNIX_EPOCH + Duration::from_millis(1_500);
+        assert_eq!(millis_since_epoch(after), 1_500);
+        assert_eq!(millis_since_epoch(UNIX_EPOCH), 0);
+    }
+
+    #[test]
+    fn fixed_clock_can_set_today_for_rollover() {
+        let clock = FixedClock::new(0, 0, "2024-01-31");
+        assert_eq!(clock.today(), "2024-01-31");
+        clock.set_today("2024-02-01");
+        clock.set_now_millis(86_400_000);
+        assert_eq!(clock.today(), "2024-02-01");
+        assert_eq!(clock.now_millis(), 86_400_000);
     }
 }

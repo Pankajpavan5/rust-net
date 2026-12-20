@@ -1,8 +1,18 @@
 name: Build APK
 
+# Single source for SDK/NDK/toolchain versions (IMP-003). Keep in sync
+# with app/build.gradle.kts (compileSdk/targetSdk) and BUILDING.md.
+env:
+  NDK_VERSION: "28.2.13676358"
+  SDK_PLATFORM: "android-37.0"
+  BUILD_TOOLS_VERSION: "37.0.0"
+  RUST_TOOLCHAIN: "1.85.0"
+  CARGO_NDK_VERSION: "4.1.2"
+
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
     inputs:
       build_mode:
@@ -15,18 +25,29 @@ on:
           - debug
           - release
 
+# Cancel superseded runs for the same ref (IMP-001).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: "21"
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Install Android SDK packages and NDK
         run: |
@@ -35,60 +56,91 @@ jobs:
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           [ -x "$SDKMANAGER" ] || SDKMANAGER=sdkmanager
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
+          "$SDKMANAGER" "platforms;${SDK_PLATFORM}" "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}"
 
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           target: aarch64-linux-android
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: cargo-ndk@${{ env.CARGO_NDK_VERSION }}
+
+      # IMP-004: database-module is an unshipped standalone port; it no
+      # longer gates APK builds. Test it manually with:
+      #   cargo test --locked --manifest-path rust/database-module/Cargo.toml
       - name: Test Rust crates (host)
         run: |
-          cargo test --manifest-path rust/netspeedindicator/Cargo.toml
-          cargo test --manifest-path rust/netspeedindicator-bridge/Cargo.toml
-          cargo test --manifest-path rust/database-module/Cargo.toml
+          cargo test --locked --manifest-path rust/netspeedindicator/Cargo.toml
+          cargo test --locked --manifest-path rust/netspeedindicator-bridge/Cargo.toml
 
-      - name: Build Rust .so for arm64-v8a
+      - name: Build Rust .so for arm64-v8a and verify JNI symbols
         working-directory: rust/netspeedindicator-bridge
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
         run: |
-          cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release
-          ls -lh ../../app/src/main/jniLibs/arm64-v8a/
+          cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release --locked
+          SO=../../app/src/main/jniLibs/arm64-v8a/libnetspeed.so
+          test -f "$SO"
+          NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          SYMBOLS="$("$NM" -D --defined-only "$SO")"
+          # Remaining RustBridge exports after IMP-022 removed the
+          # zero-caller formatDuration JNI function.
+          for fn in formatBytes formatSpeed formatSpeedValue formatSpeedUnit; do
+            symbol="Java_com_englesoft_netspeedindicator_core_util_RustBridge_${fn}"
+            if ! grep -q "$symbol" <<< "$SYMBOLS"; then
+              echo "Missing JNI symbol: $symbol"
+              exit 1
+            fi
+          done
+          echo "All JNI symbols present in libnetspeed.so"
 
-      - name: Unit tests and debug APK (gate)
-        if: ${{ inputs.build_mode != 'release' }}
+      # BUG-001: Kotlin unit tests gate every build mode, including release.
+      - name: Kotlin unit tests (gate for all build modes)
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        if: ${{ inputs.build_mode != 'release' }}
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK
         if: ${{ inputs.build_mode != 'release' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-net-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      # BUG-002/BUG-004: release signing is required (all 4 secrets) and
+      # never attempted on pull_request events.
       - name: Decode release keystore
-        if: ${{ inputs.build_mode != 'debug' }}
+        if: ${{ github.event_name != 'pull_request' && inputs.build_mode != 'debug' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "Release signing secrets missing; release APK will be unsigned"
-            exit 0
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing KEYSTORE_BASE64"
+          [ -z "$KEY_ALIAS" ] && missing="$missing KEY_ALIAS"
+          [ -z "$KEY_STORE_PASSWORD" ] && missing="$missing KEY_STORE_PASSWORD"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "Missing required release signing secret(s):$missing"
+            exit 1
           fi
           mkdir -p "$RUNNER_TEMP/signing"
           printf %s "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.keystore"
+          test -s "$RUNNER_TEMP/signing/release.keystore"
           {
             echo "RELEASE_STORE_FILE=$RUNNER_TEMP/signing/release.keystore"
             echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
@@ -97,22 +149,20 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release APK (R8)
-        if: ${{ inputs.build_mode != 'debug' }}
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
+        if: ${{ github.event_name != 'pull_request' && inputs.build_mode != 'debug' }}
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Upload release APK
-        if: ${{ inputs.build_mode != 'debug' }}
-        uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' && inputs.build_mode != 'debug' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-net-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload R8 mapping
-        if: ${{ inputs.build_mode != 'debug' }}
-        uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' && inputs.build_mode != 'debug' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-net-r8-mapping
           path: app/build/outputs/mapping/release/mapping.txt

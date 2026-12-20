@@ -102,7 +102,7 @@ impl Date {
     /// The date `days` later (negative moves back).
     #[must_use]
     pub fn add_days(self, days: i64) -> Self {
-        Self::from_days_since_epoch(self.days_since_epoch() + days)
+        Self::from_days_since_epoch(self.days_since_epoch().saturating_add(days))
     }
 
     /// Days since 1970-01-01 (Howard Hinnant's civil algorithm).
@@ -120,7 +120,7 @@ impl Date {
     /// Inverse of [`Date::days_since_epoch`].
     #[must_use]
     pub fn from_days_since_epoch(z: i64) -> Self {
-        let z = z + 719_468;
+        let z = z.saturating_add(719_468);
         let era = z.div_euclid(146_097);
         let doe = z - era * 146_097;
         let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
@@ -129,8 +129,10 @@ impl Date {
         let mp = (5 * doy + 2) / 153;
         let day = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
         let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
+        // Clamp instead of masking overflow as year 0 (BUG-019).
+        let year = (y + i64::from(month <= 2)).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
         Self {
-            year: i32::try_from(y + i64::from(month <= 2)).unwrap_or(0),
+            year: year as i32,
             month,
             day,
         }
@@ -238,14 +240,27 @@ impl YearMonth {
         days_in_month(self.year, self.month)
     }
 
-    /// The month `months` later (negative moves back).
+    /// The month `months` earlier (positive moves back, matching Java
+    /// `YearMonth.minusMonths`; negative moves forward).
     #[must_use]
     pub fn minus_months(self, months: i64) -> Self {
-        let total = i64::from(self.year) * 12 + i64::from(self.month - 1) - months;
+        let total = i64::from(self.year)
+            .saturating_mul(12)
+            .saturating_add(i64::from(self.month - 1))
+            .saturating_sub(months);
+        let year =
+            total.div_euclid(12).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
         Self {
-            year: i32::try_from(total.div_euclid(12)).unwrap_or(0),
+            year: year as i32,
             month: u32::try_from(total.rem_euclid(12) + 1).unwrap_or(1),
         }
+    }
+
+    /// The month `months` later (positive moves forward; alias of
+    /// `minus_months(-months)` for callers who think in plus terms).
+    #[must_use]
+    pub fn plus_months(self, months: i64) -> Self {
+        self.minus_months(months.saturating_neg())
     }
 
     /// Day `day` of this month, or `None` if out of range.
@@ -322,5 +337,25 @@ mod tests {
         );
         assert_eq!(ym.at_end_of_month().to_string(), "2024-01-31");
         assert!(YearMonth::parse("2024-13").is_err());
+    }
+
+    #[test]
+    fn minus_months_negative_moves_forward() {
+        let ym = YearMonth::parse("2024-01").expect("jan");
+        assert_eq!(ym.minus_months(-1).to_string(), "2024-02");
+        assert_eq!(ym.minus_months(-13).to_string(), "2025-02");
+    }
+
+    #[test]
+    fn extreme_arithmetic_saturates_instead_of_panicking_or_year_zero() {
+        let d = Date::parse("2024-01-15").expect("date");
+        assert_eq!(d.add_days(i64::MAX).year(), i32::MAX);
+        assert_eq!(d.add_days(i64::MIN).year(), i32::MIN);
+        assert_eq!(Date::from_days_since_epoch(i64::MIN).year(), i32::MIN);
+        assert_eq!(Date::from_days_since_epoch(i64::MAX).year(), i32::MAX);
+        let ym = YearMonth::parse("2024-01").expect("jan");
+        assert_eq!(ym.minus_months(i64::MAX).year(), i32::MIN);
+        assert_eq!(ym.minus_months(i64::MIN).year(), i32::MAX);
+        assert!((1..=12).contains(&ym.minus_months(i64::MAX).month()));
     }
 }

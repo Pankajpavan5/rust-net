@@ -3,7 +3,6 @@ package com.englesoft.netspeedindicator.data.datasource
 import android.app.usage.NetworkStatsManager
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.util.Log
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,10 +30,6 @@ class UsageDataSource @Inject constructor(
         context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
     }
     
-    private val connectivityManager: ConnectivityManager by lazy {
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    }
-
     /**
      * Get usage for a specific date
      * @param date Format: yyyy-MM-dd
@@ -92,23 +87,5 @@ class UsageDataSource @Inject constructor(
             Log.e(TAG, "Failed to query usage for $dateStr", e)
             return null
         }
-    }
-    
-    /**
-     * Check if currently connected to WiFi
-     */
-    fun isWifiConnected(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
-    
-    /**
-     * Check if currently connected to mobile data
-     */
-    fun isMobileConnected(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 }

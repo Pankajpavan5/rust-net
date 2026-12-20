@@ -4,6 +4,7 @@ import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,7 @@ class TrafficStateManagerTest {
     @Test
     fun `updateSpeed updates speed and tracks peak`() = runTest {
         val collectJob = launch { manager.speed.collect {} }
+        advanceUntilIdle()
 
         manager.updateSpeed(SpeedInfo(totalBytesPerSecond = 100L))
         assertEquals(100L, manager.speed.value.totalBytesPerSecond)
@@ -67,6 +69,7 @@ class TrafficStateManagerTest {
     @Test
     fun `updateDailyUsage updates daily usage`() = runTest {
         val collectJob = launch { manager.dailyUsage.collect {} }
+        advanceUntilIdle()
 
         val usage = UsageInfo(date = "2024-01-01", wifiRxBytes = 1000L)
         manager.updateDailyUsage(usage)
@@ -77,7 +80,7 @@ class TrafficStateManagerTest {
     }
 
     @Test
-    fun `setServiceRunning updates state and resets peak on start`() = runTest {
+    fun `setServiceRunning alone does not stamp the session (BUG-013)`() = runTest {
         val collectJob = launch { manager.isServiceRunning.collect {} }
 
         manager.updateSpeed(SpeedInfo(totalBytesPerSecond = 500L))
@@ -85,8 +88,35 @@ class TrafficStateManagerTest {
 
         manager.setServiceRunning(true)
         assertTrue(manager.isServiceRunning.value)
+        // Peak/start are stamped only on the active transition.
+        assertEquals(500L, manager.peakSpeedBytesPerSecond.value)
+        assertEquals(0L, manager.monitoringStartElapsedRealtime.value)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `updateSpeed without subscribers tracks peak but does not publish`() = runTest {
+        // No collector on `speed`: publishing is skipped, peak still tracks.
+        manager.updateSpeed(SpeedInfo(totalBytesPerSecond = 700L))
+        assertEquals(0L, manager.speed.value.totalBytesPerSecond)
+        assertEquals(700L, manager.peakSpeedBytesPerSecond.value)
+
+        manager.updateDailyUsage(UsageInfo(date = "2024-01-01", wifiRxBytes = 5L))
+        assertEquals(0L, manager.dailyUsage.value.wifiRxBytes)
+    }
+
+    @Test
+    fun `beginMonitoringSession stamps start and resets peak`() = runTest {
+        val collectJob = launch { manager.isServiceRunning.collect {} }
+
+        manager.updateSpeed(SpeedInfo(totalBytesPerSecond = 500L))
+        manager.beginMonitoringSession()
         assertEquals(0L, manager.peakSpeedBytesPerSecond.value)
         assertTrue(manager.monitoringStartElapsedRealtime.value > 0L)
+
+        manager.endMonitoringSession()
+        assertEquals(0L, manager.monitoringStartElapsedRealtime.value)
 
         collectJob.cancel()
     }

@@ -6,7 +6,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.onStart
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +22,7 @@ class PreferenceManager @Inject constructor(
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_LOCK_SCREEN_NOTIFICATION = "lock_screen_notification"
         const val KEY_SHOW_UPLOAD_SPEED = "show_upload_speed"
+        const val KEY_POLLING_INTERVAL_SECONDS = "polling_interval_seconds" // 1, 2 or 3
     }
 
     // App Theme
@@ -54,6 +54,20 @@ class PreferenceManager @Inject constructor(
         sharedPreferences.edit().putBoolean(KEY_SHOW_UPLOAD_SPEED, enabled).apply()
     }
 
+    // Polling cadence in seconds (1, 2 or 3). Longer intervals halve
+    // TrafficStats wakeups and notification Binder calls per minute.
+    val pollingIntervalSeconds: Flow<Int> =
+        getIntFlow(KEY_POLLING_INTERVAL_SECONDS, 1)
+
+    fun setPollingIntervalSeconds(seconds: Int) {
+        sharedPreferences.edit()
+            .putInt(KEY_POLLING_INTERVAL_SECONDS, seconds.coerceIn(1, 3))
+            .apply()
+    }
+
+    // BUG-014: register the listener BEFORE sending the current value
+    // so a change cannot land in the gap between an onStart emit and
+    // registration and be missed permanently.
     private fun getIntFlow(key: String, defaultValue: Int): Flow<Int> = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, k ->
             if (k == key) {
@@ -61,8 +75,9 @@ class PreferenceManager @Inject constructor(
             }
         }
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        trySend(sharedPreferences.getInt(key, defaultValue))
         awaitClose { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }.onStart { emit(sharedPreferences.getInt(key, defaultValue)) }
+    }
 
     private fun getBooleanFlow(key: String, defaultValue: Boolean): Flow<Boolean> = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, k ->
@@ -71,6 +86,7 @@ class PreferenceManager @Inject constructor(
             }
         }
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        trySend(sharedPreferences.getBoolean(key, defaultValue))
         awaitClose { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }.onStart { emit(sharedPreferences.getBoolean(key, defaultValue)) }
+    }
 }

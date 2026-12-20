@@ -15,17 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.FormatPaint
+import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LockClock
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RocketLaunch
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -106,7 +98,7 @@ private fun SettingsScreenContent(
                     title = stringResource(R.string.appearance)
                 ) {
                     GlassPanelItem(
-                        icon = Icons.Default.Palette,
+                        icon = FilledIcons.Palette,
                         iconTint = Color(0xFF60A5FA), // blue-400
                         iconBgColor = Color(0xFF3B82F6).copy(alpha = 0.2f),
                         title = stringResource(R.string.app_theme),
@@ -127,7 +119,7 @@ private fun SettingsScreenContent(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Icon(
-                                    Icons.Default.ChevronRight,
+                                    FilledIcons.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
@@ -139,7 +131,7 @@ private fun SettingsScreenContent(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     GlassPanelItem(
-                        icon = Icons.Default.FormatPaint,
+                        icon = FilledIcons.FormatPaint,
                         iconTint = Color(0xFFC084FC), // purple-400
                         iconBgColor = Color(0xFFA855F7).copy(alpha = 0.2f),
                         title = stringResource(R.string.dynamic_color),
@@ -151,48 +143,12 @@ private fun SettingsScreenContent(
                             )
                         }
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    GlassPanelItem(
-                        icon = Icons.Default.Language,
-                        iconTint = Color(0xFFFB7185), // rose-400
-                        iconBgColor = Color(0xFFF43F5E).copy(alpha = 0.2f),
-                        title = stringResource(R.string.app_language),
-                        subtitle = stringResource(R.string.english_us),
-                        trailingContent = {
-                            Text(
-                                text = stringResource(R.string.en),
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    )
                 }
 
                 // Display Section
                 SettingsSection(title = stringResource(R.string.display)) {
                     GlassPanelItem(
-                        icon = Icons.Default.Speed,
-                        iconTint = Color(0xFF34D399), // emerald-400
-                        iconBgColor = Color(0xFF10B981).copy(alpha = 0.2f),
-                        title = stringResource(R.string.unit_display),
-                        subtitle = stringResource(R.string.mb_s_vs_mb_s),
-                        trailingContent = {
-                            Text(
-                                text = "MB/s",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    GlassPanelItem(
-                        icon = Icons.Default.LockClock,
+                        icon = FilledIcons.LockClock,
                         iconTint = Color(0xFFFBBF24), // amber-400
                         iconBgColor = Color(0xFFF59E0B).copy(alpha = 0.2f),
                         title = stringResource(R.string.lock_screen_widget),
@@ -211,7 +167,36 @@ private fun SettingsScreenContent(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     GlassPanelItem(
-                        icon = Icons.Default.NotificationsActive,
+                        icon = FilledIcons.Timer,
+                        iconTint = Color(0xFF38BDF8), // sky-400
+                        iconBgColor = Color(0xFF0EA5E9).copy(alpha = 0.2f),
+                        title = stringResource(R.string.polling_interval),
+                        subtitle = stringResource(R.string.update_frequency),
+                        onClick = { onEvent(SettingsUiEvent.OnPollingIntervalCycle) },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${uiState.pollingIntervalSeconds}s",
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Icon(
+                                    FilledIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.05f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    GlassPanelItem(
+                        icon = FilledIcons.NotificationsActive,
                         iconTint = Color(0xFFF472B6), // pink-400
                         iconBgColor = Color(0xFFEC4899).copy(alpha = 0.2f),
                         title = stringResource(R.string.notification_bar),
@@ -260,7 +245,7 @@ private fun SettingsScreenContent(
                                     }
                                 }
                                 Icon(
-                                    Icons.Default.ChevronRight,
+                                    FilledIcons.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -272,7 +257,7 @@ private fun SettingsScreenContent(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     GlassPanelItem(
-                        icon = Icons.Default.BatteryChargingFull,
+                        icon = FilledIcons.BatteryChargingFull,
                         iconTint = Color(0xFFFB923C), // orange-400
                         iconBgColor = Color(0xFFF97316).copy(alpha = 0.2f),
                         title = stringResource(R.string.battery_optimization),
@@ -298,7 +283,7 @@ private fun SettingsScreenContent(
                         onClick = { onEvent(SettingsUiEvent.OnCheckForUpdates) },
                         trailingContent = {
                             Icon(
-                                Icons.Default.ChevronRight,
+                                FilledIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -310,7 +295,7 @@ private fun SettingsScreenContent(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                         GlassPanelItem(
-                            icon = Icons.Default.RocketLaunch,
+                            icon = FilledIcons.RocketLaunch,
                             iconTint = Color(0xFF2DD4BF),
                             iconBgColor = Color(0xFF14B8A6).copy(alpha = 0.2f),
                             title = stringResource(R.string.auto_start),
@@ -318,7 +303,7 @@ private fun SettingsScreenContent(
                             onClick = { onEvent(SettingsUiEvent.OnRequestAutoStart) },
                             trailingContent = {
                                 Icon(
-                                    Icons.Default.ChevronRight,
+                                    FilledIcons.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -1,7 +1,6 @@
 package com.englesoft.netspeedindicator.core.util
 
 import java.util.Locale
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
 
@@ -9,28 +8,6 @@ import kotlin.math.pow
  * Utility functions for formatting bytes and speeds
  */
 object FormatUtils {
-
-    /**
-     * Format bytes to human-readable string
-     * @param bytes Number of bytes
-     * @return Formatted string (e.g., "1.52 GB", "250.1 MB", "10 KB")
-     */
-    fun formatBytes(bytes: Long): String {
-        if (bytes <= 0) return "0 B"
-
-        val units = arrayOf("B", "KB", "MB", "GB", "TB", "PB")
-        // Calculate which unit group it belongs to: index = log1024(bytes)
-        val digitGroups = (ln(bytes.toDouble()) / ln(1024.0)).toInt()
-            .coerceAtMost(units.lastIndex)
-
-        val value = bytes / 1024.0.pow(digitGroups.toDouble())
-
-        return when (digitGroups) {
-            0, 1 -> "%.0f %s".format(Locale.US, value, units[digitGroups])
-            2 -> "%.1f %s".format(Locale.US, value, units[digitGroups])
-            else -> "%.2f %s".format(Locale.US, value, units[digitGroups])
-        }
-    }
 
     /**
      * Format speed (bytes per second) to human-readable string
@@ -47,39 +24,6 @@ object FormatUtils {
 
         val value = bytesPerSecond / 1024.0.pow(digitGroups.toDouble())
         return String.format(Locale.US, "%.1f %s", value, units[digitGroups])
-    }
-
-    /**
-     * Format speed for status bar icon (compact)
-     * @param bytesPerSecond Speed in bytes per second
-     * @return Pair of (Value String, Unit String) e.g. ("50", "KB")
-     */
-    fun formatSpeedCompact(bytesPerSecond: Long): Pair<String, String> {
-        val value: Double
-        val unit: String
-
-        if (bytesPerSecond >= 1024.0 * 1024 * 1024 * 0.9995) {
-            value = bytesPerSecond / (1024.0 * 1024 * 1024)
-            unit = "GB"
-        } else if (bytesPerSecond >= 1024.0 * 1024 * 0.9995) {
-            value = bytesPerSecond / (1024.0 * 1024)
-            unit = "MB"
-        } else {
-            value = bytesPerSecond / 1024.0
-            unit = "KB"
-        }
-
-        val formattedValue = if (unit == "KB") {
-            String.format(Locale.US, "%.0f", value)
-        } else {
-            if (value >= 99.95) {
-                String.format(Locale.US, "%.0f", value)
-            } else {
-                String.format(Locale.US, "%.1f", value)
-            }
-        }
-
-        return Pair(formattedValue, "$unit/s")
     }
 
     /**

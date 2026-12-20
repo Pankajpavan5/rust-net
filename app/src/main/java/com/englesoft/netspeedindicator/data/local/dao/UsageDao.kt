@@ -42,18 +42,13 @@ interface UsageDao {
      * Get all usage records for a specific month
      * @param yearMonth Format: yyyy-MM (e.g., "2024-01")
      */
-    @Query("SELECT * FROM usage WHERE date LIKE :yearMonth || '%' ORDER BY date DESC")
-    suspend fun getByMonth(yearMonth: String): List<UsageEntity>
+    // IMP-011: PK range scan (>= start AND < next month) instead of
+    // a LIKE prefix scan that cannot use the primary-key index.
+    @Query("SELECT * FROM usage WHERE date >= :startDate AND date < :endDateExclusive ORDER BY date DESC")
+    suspend fun getByMonth(startDate: String, endDateExclusive: String): List<UsageEntity>
+
+    /** Batch insert-or-replace in a single transaction (IMP-011). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(usages: List<UsageEntity>)
     
-    /**
-     * Delete old records (for cleanup)
-     */
-    @Query("DELETE FROM usage WHERE date < :beforeDate")
-    suspend fun deleteOldRecords(beforeDate: String)
-    
-    /**
-     * Get all usage records
-     */
-    @Query("SELECT * FROM usage ORDER BY date DESC")
-    suspend fun getAll(): List<UsageEntity>
 }

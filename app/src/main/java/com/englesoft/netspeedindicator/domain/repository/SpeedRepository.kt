@@ -13,9 +13,4 @@ interface SpeedRepository {
      * Emits speed updates periodically
      */
     fun observeSpeed(): Flow<SpeedInfo>
-    
-    /**
-     * Get current speed snapshot
-     */
-    suspend fun getCurrentSpeed(): SpeedInfo
 }

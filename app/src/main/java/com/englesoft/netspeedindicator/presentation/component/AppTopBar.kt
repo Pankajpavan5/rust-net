@@ -1,5 +1,6 @@
 package com.englesoft.netspeedindicator.presentation.component
 
+import com.englesoft.netspeedindicator.presentation.theme.icons.FilledIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,8 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,10 +22,10 @@ import com.englesoft.netspeedindicator.presentation.theme.dimens
 @Composable
 fun AppTopBar(
     modifier: Modifier = Modifier,
-    title: String = "Dashboard",
-    subTitle: String = "Real-time Monitor",
+    title: String,
+    subTitle: String,
     showTrailingIcon: Boolean = false,
-    trailingIcon: ImageVector = Icons.Default.PowerSettingsNew,
+    trailingIcon: ImageVector = FilledIcons.PowerSettingsNew,
     onTrailingIconClick: () -> Unit = {}
 ) {
     Row(

@@ -11,8 +11,10 @@
 //! - `format_bytes_unit` stops at TB (no PB) while `format_bytes`
 //!   caps at PB: a preserved inconsistency.
 
-/// Formats `value` with `decimals` digits, rounding half away from zero.
-fn format_half_up(value: f64, decimals: u32) -> String {
+/// Appends `value` formatted with `decimals` digits (half away from
+/// zero) to `out` (IMP-008: no intermediate `String` allocation).
+fn format_half_up_into(out: &mut String, value: f64, decimals: u32) {
+    use std::fmt::Write as _;
     let scale = 10f64.powi(i32::try_from(decimals).unwrap_or(0));
     let scaled = (value * scale).round();
     let negative = scaled < 0.0 || (scaled == 0.0 && value.is_sign_negative());
@@ -20,22 +22,28 @@ fn format_half_up(value: f64, decimals: u32) -> String {
     let scale_int = 10u128.pow(decimals);
     let int_part = magnitude / scale_int;
     let frac_part = magnitude % scale_int;
-    let sign = if negative && magnitude != 0 {
-        "-"
-    } else if negative && value.is_sign_negative() && magnitude == 0 {
-        // Java prints "-0" for a small negative value rounded to 0.
+    let sign = if negative {
+        // Java prints "-0" for a small negative value rounded to 0 too.
         "-"
     } else {
         ""
     };
     if decimals == 0 {
-        format!("{sign}{int_part}")
+        let _ = write!(out, "{sign}{int_part}");
     } else {
-        format!(
+        let _ = write!(
+            out,
             "{sign}{int_part}.{frac_part:0width$}",
             width = decimals as usize
-        )
+        );
     }
+}
+
+/// Formats `value` with `decimals` digits, rounding half away from zero.
+fn format_half_up(value: f64, decimals: u32) -> String {
+    let mut out = String::new();
+    format_half_up_into(&mut out, value, decimals);
+    out
 }
 
 /// Byte and speed formatters. Stateless functions, as in the original object.
@@ -62,7 +70,11 @@ impl FormatUtils {
             2 => 1,
             _ => 2,
         };
-        format!("{} {unit}", format_half_up(value, decimals))
+        let mut out = String::new();
+        format_half_up_into(&mut out, value, decimals);
+        out.push(' ');
+        out.push_str(unit);
+        out
     }
 
     /// Formats bytes/second, e.g. `"2.1 MB/s"`. Negative input is `"0 B/s"`.
@@ -78,7 +90,11 @@ impl FormatUtils {
         let digit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
         let value = bytes_per_second as f64 / 1024f64.powi(digit_groups);
         let unit = SPEED_UNITS[usize::try_from(digit_groups).unwrap_or(0)];
-        format!("{} {unit}", format_half_up(value, 1))
+        let mut out = String::new();
+        format_half_up_into(&mut out, value, 1);
+        out.push(' ');
+        out.push_str(unit);
+        out
     }
 
     /// Compact status-bar format: `(value, unit)` e.g. `("50", "KB/s")`.
@@ -103,32 +119,37 @@ impl FormatUtils {
         (formatted, format!("{unit}/s"))
     }
 
-    /// Numeric part of [`FormatUtils::format_speed`] (group uncapped).
+    /// `(value, unit)` parts of [`FormatUtils::format_speed`], computing
+    /// the `log10` group once (IMP-008). Value group is uncapped and
+    /// unit group capped at TB/s, exactly as the separate
+    /// `format_speed_value`/`format_speed_unit` pair behaved.
     #[must_use]
-    pub fn format_speed_value(bytes_per_second: i64) -> String {
+    pub fn format_speed_parts(bytes_per_second: i64) -> (String, String) {
         if bytes_per_second < 0 {
-            return "0".to_owned();
+            return ("0".to_owned(), "B/s".to_owned());
         }
         if bytes_per_second < 1024 {
-            return bytes_per_second.to_string();
+            return (bytes_per_second.to_string(), "B/s".to_owned());
         }
         let digit_groups = ((bytes_per_second as f64).log10() / 1024f64.log10()) as i32;
         let value = bytes_per_second as f64 / 1024f64.powi(digit_groups);
-        format_half_up(value, 1)
+        let unit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
+        (
+            format_half_up(value, 1),
+            SPEED_UNITS[usize::try_from(unit_groups).unwrap_or(0)].to_owned(),
+        )
+    }
+
+    /// Numeric part of [`FormatUtils::format_speed`] (group uncapped).
+    #[must_use]
+    pub fn format_speed_value(bytes_per_second: i64) -> String {
+        Self::format_speed_parts(bytes_per_second).0
     }
 
     /// Unit part of [`FormatUtils::format_speed`] (group capped at TB/s).
     #[must_use]
     pub fn format_speed_unit(bytes_per_second: i64) -> String {
-        if bytes_per_second < 0 {
-            return "B/s".to_owned();
-        }
-        if bytes_per_second < 1024 {
-            return "B/s".to_owned();
-        }
-        let digit_groups = ((bytes_per_second as f64).log10() / 1024f64.log10()) as i32;
-        let digit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
-        SPEED_UNITS[usize::try_from(digit_groups).unwrap_or(0)].to_owned()
+        Self::format_speed_parts(bytes_per_second).1
     }
 
     /// Numeric part of [`FormatUtils::format_bytes`] (group uncapped).
@@ -291,6 +312,20 @@ mod tests {
     #[test]
     fn format_duration_negative_seconds_keep_kotlin_remainder_semantics() {
         assert_eq!(FormatUtils::format_duration(-65), "00:-1:-5");
+    }
+
+    #[test]
+    fn format_speed_parts_match_value_unit_and_reconstruct_speed() {
+        for v in [-5i64, 0, 500, 1536, 1024 * 1024, 5 * 1024 * 1024] {
+            let (value, unit) = FormatUtils::format_speed_parts(v);
+            assert_eq!(value, FormatUtils::format_speed_value(v), "value {v}");
+            assert_eq!(unit, FormatUtils::format_speed_unit(v), "unit {v}");
+            assert_eq!(
+                format!("{value} {unit}"),
+                FormatUtils::format_speed(v),
+                "reconstruct {v}"
+            );
+        }
     }
 
     #[test]

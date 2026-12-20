@@ -28,14 +28,11 @@
     <string name="dark">Dark</string>
     <string name="dynamic_color">Dynamic Color</string>
     <string name="match_system_wallpaper">Match system wallpaper</string>
-    <string name="app_language">App Language</string>
-    <string name="english_us">English (US)</string>
-    <string name="en">EN</string>
     <string name="display">Display</string>
-    <string name="unit_display">Unit Display</string>
-    <string name="mb_s_vs_mb_s">MB/s vs Mb/s</string>
     <string name="lock_screen_widget">Lock Screen Widget</string>
     <string name="show_speed_on_lockscreen">Show speed on lockscreen</string>
+    <string name="polling_interval">Update Interval</string>
+    <string name="update_frequency">Polling cadence for speed updates</string>
     <string name="notification_bar">Notification Bar</string>
     <string name="persistent_speed_monitor">Persistent speed monitor</string>
     <string name="system">System</string>
@@ -48,16 +45,12 @@
     <string name="launch_on_device_boot">Launch on device boot</string>
     <string name="check_for_updates">Check for Updates</string>
     <string name="github_releases">Latest version on GitHub Releases</string>
-    <string name="about">About</string>
-    <string name="version_text">Version 2.4.0</string>
-    <string name="designed_with_love">Designed with %1$s for SpeedMonitor\nBuild 2023.10.25</string>
     <string name="this_month">This Month</string>
     <string name="last_month">Last Month</string>
     <string name="last_3_months">Last 3 Months</string>
     <string name="month_summary">Month Summary</string>
-    <string name="total">Total</string>
-    <string name="date">Date</string>
 
+    <string name="special_use_fgs_subtype">Persistent real-time network speed indicator requested by the user</string>
     <string name="stop_monitoring">Stop Monitoring?</string>
     <string name="stop_monitoring_desc">Stopping the service will disable real-time speed tracking and remove the notification bar indicator.</string>
     <string name="cancel">Cancel</string>

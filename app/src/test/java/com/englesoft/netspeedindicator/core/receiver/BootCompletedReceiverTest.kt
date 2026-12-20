@@ -38,15 +38,15 @@ class BootCompletedReceiverTest {
     }
 
     @Test
-    fun `onReceive starts service on QUICKBOOT_POWERON`() {
+    fun `onReceive does not start service on QUICKBOOT_POWERON`() {
+        // BUG-006: QUICKBOOT_POWERON is unprotected (any app can send
+        // it) and was dropped; only BOOT_COMPLETED starts the service.
         val intent = Intent("android.intent.action.QUICKBOOT_POWERON")
 
         receiver.onReceive(context, intent)
 
         val shadowApp = ShadowApplication.getInstance()
-        val startedService = shadowApp.peekNextStartedService()
-        assertNotNull(startedService)
-        assertEquals(SpeedMonitorService::class.java.name, startedService.component?.className)
+        assertNull(shadowApp.peekNextStartedService())
     }
 
     @Test

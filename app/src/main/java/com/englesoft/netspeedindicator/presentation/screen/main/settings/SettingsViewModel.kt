@@ -15,8 +15,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -28,6 +30,11 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferenceManager: PreferenceManager
 ) : ViewModel() {
+
+    private val _pollingIntervalSeconds: StateFlow<Int> =
+        preferenceManager.pollingIntervalSeconds.stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000), 1
+        )
 
     private val _hasUsagePermission = MutableStateFlow(false)
     private val _isBatteryOptimizationDisabled = MutableStateFlow(false)
@@ -51,6 +58,8 @@ class SettingsViewModel @Inject constructor(
         state.copy(isBatteryOptimizationDisabled = isDisabled)
     }.combine(_isAutoStartAvailable) { state, isAvailable ->
         state.copy(isAutoStartAvailable = isAvailable)
+    }.combine(_pollingIntervalSeconds) { state, seconds ->
+        state.copy(pollingIntervalSeconds = seconds)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
     init {
@@ -68,6 +77,13 @@ class SettingsViewModel @Inject constructor(
             SettingsUiEvent.OnRequestUsagePermission -> PermissionUtils.openUsageAccessSettings(context)
             SettingsUiEvent.OnRequestBatteryOptimization -> requestDisableBatteryOptimization()
             SettingsUiEvent.OnRequestAutoStart -> AutoStartPermissionUtils.requestAutoStartPermission(context)
+            SettingsUiEvent.OnPollingIntervalCycle -> preferenceManager.setPollingIntervalSeconds(
+                when (uiState.value.pollingIntervalSeconds) {
+                    1 -> 2
+                    2 -> 3
+                    else -> 1
+                }
+            )
             SettingsUiEvent.OnCheckForUpdates -> openReleasesPage()
         }
     }
@@ -84,10 +100,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    // IMP-013: the permission/AppOps/PackageManager binder checks run
+    // on IO, not the main thread. StateFlow values are thread-safe to
+    // publish from any dispatcher.
     private fun checkPermissions() {
-        _hasUsagePermission.value = PermissionUtils.hasUsageStatsPermission(context)
-        _isBatteryOptimizationDisabled.value = checkBatteryOptimization()
-        _isAutoStartAvailable.value = AutoStartPermissionUtils.isAutoStartPermissionAvailable(context)
+        viewModelScope.launch(Dispatchers.IO) {
+            _hasUsagePermission.value = PermissionUtils.hasUsageStatsPermission(context)
+            _isBatteryOptimizationDisabled.value = checkBatteryOptimization()
+            _isAutoStartAvailable.value =
+                AutoStartPermissionUtils.isAutoStartPermissionAvailable(context)
+        }
     }
 
     private fun checkBatteryOptimization(): Boolean {

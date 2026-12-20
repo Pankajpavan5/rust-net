@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -36,20 +36,30 @@
         </activity>
         
         <!-- Speed Monitor Foreground Service -->
+        <!-- specialUse (not dataSync): dataSync FGS may not be started
+             from BOOT_COMPLETED on Android 15+ and is capped at 6h/24h
+             (BUG-006/BUG-007). The subtype property is the Play
+             declaration justification for a persistent speed indicator. -->
         <service
             android:name=".core.service.SpeedMonitorService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="@string/special_use_fgs_subtype" />
+        </service>
             
         <!-- Boot Receiver -->
+        <!-- BOOT_COMPLETED is a protected system broadcast, so it is
+             still delivered with exported=false; that stops arbitrary
+             apps from triggering starts (BUG-006). -->
         <receiver
             android:name=".core.receiver.BootCompletedReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
     </application>

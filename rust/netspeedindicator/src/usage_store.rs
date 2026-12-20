@@ -90,7 +90,8 @@ impl UsageStore for InMemoryUsageStore {
     }
 
     fn get_by_month(&self, year_month: &str) -> Vec<UsageEntity> {
-        let pattern = format!("{year_month}%");
+        // Collect the pattern once, not per row (IMP-R1).
+        let pattern: Vec<char> = format!("{year_month}%").chars().collect();
         self.rows
             .values()
             .filter(|row| like_matches(&pattern, &row.date))
@@ -110,21 +111,34 @@ impl UsageStore for InMemoryUsageStore {
 
 /// SQLite `LIKE` match: `%` any run, `_` any single char, ASCII
 /// case-insensitive. No `ESCAPE` clause in the original query.
-fn like_matches(pattern: &str, value: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
+/// Iterative two-pointer match with last-`%` backtracking: linear
+/// amortized time instead of the exponential recursive scan (IMP-R1).
+fn like_matches(pattern: &[char], value: &str) -> bool {
     let v: Vec<char> = value.chars().collect();
-    like_rec(&p, &v)
-}
-
-fn like_rec(p: &[char], v: &[char]) -> bool {
-    if p.is_empty() {
-        return v.is_empty();
+    let (mut pi, mut vi) = (0usize, 0usize);
+    let (mut star, mut retry) = (usize::MAX, 0usize);
+    while vi < v.len() {
+        if pi < pattern.len() && pattern[pi] == '%' {
+            star = pi;
+            retry = vi;
+            pi += 1;
+        } else if pi < pattern.len()
+            && (pattern[pi] == '_' || pattern[pi].eq_ignore_ascii_case(&v[vi]))
+        {
+            pi += 1;
+            vi += 1;
+        } else if star != usize::MAX {
+            pi = star + 1;
+            retry += 1;
+            vi = retry;
+        } else {
+            return false;
+        }
     }
-    match p[0] {
-        '%' => (0..=v.len()).any(|n| like_rec(&p[1..], &v[n..])),
-        '_' => !v.is_empty() && like_rec(&p[1..], &v[1..]),
-        pc => !v.is_empty() && pc.eq_ignore_ascii_case(&v[0]) && like_rec(&p[1..], &v[1..]),
+    while pi < pattern.len() && pattern[pi] == '%' {
+        pi += 1;
     }
+    pi == pattern.len()
 }
 
 #[cfg(test)]
@@ -246,5 +260,15 @@ mod tests {
         assert_eq!(DATABASE_NAME, "net_speed_indicator.db");
         assert_eq!(DATABASE_VERSION, 1);
         assert!(!store.is_empty());
+    }
+
+    #[test]
+    fn like_many_percents_against_long_non_match_terminates() {
+        let mut store = InMemoryUsageStore::new();
+        store.insert_or_update(entity("2024-01-15", 1));
+        // Adversarial pattern that is exponential for a naive
+        // recursive matcher; the iterative match answers directly.
+        assert!(store.get_by_month("%_%_%_%_%_z").is_empty());
+        assert_eq!(dates(&store.get_by_month("2024-%-15")), ["2024-01-15"]);
     }
 }

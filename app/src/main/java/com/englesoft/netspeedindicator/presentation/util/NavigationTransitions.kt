@@ -7,8 +7,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDeepLink
@@ -17,43 +15,22 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import kotlin.reflect.KType
 
-private const val ANIMATION_DURATION = 300
+// IMP-017: every destination using these defaults is a bottom-nav
+// tab. A 300 ms fade+slide kept the old and new full screens both
+// composed on every tab tap; use a short fade-only transition.
+private const val ANIMATION_DURATION = 120
 
 fun getDefaultEnterTransition(): AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition =
-    {
-        fadeIn(animationSpec = tween(ANIMATION_DURATION)) +
-                slideInHorizontally(
-                    animationSpec = tween(ANIMATION_DURATION),
-                    initialOffsetX = { it / 2 },
-                )
-    }
+    { fadeIn(animationSpec = tween(ANIMATION_DURATION)) }
 
 fun getDefaultExitTransition(): AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition =
-    {
-        fadeOut(animationSpec = tween(ANIMATION_DURATION)) +
-                slideOutHorizontally(
-                    animationSpec = tween(ANIMATION_DURATION),
-                    targetOffsetX = { -it / 2 },
-                )
-    }
+    { fadeOut(animationSpec = tween(ANIMATION_DURATION)) }
 
 fun getDefaultPopEnterTransition(): AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition =
-    {
-        fadeIn(animationSpec = tween(ANIMATION_DURATION)) +
-                slideInHorizontally(
-                    animationSpec = tween(ANIMATION_DURATION),
-                    initialOffsetX = { -it / 2 },
-                )
-    }
+    { fadeIn(animationSpec = tween(ANIMATION_DURATION)) }
 
 fun getDefaultPopExitTransition(): AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition =
-    {
-        fadeOut(animationSpec = tween(ANIMATION_DURATION)) +
-                slideOutHorizontally(
-                    animationSpec = tween(ANIMATION_DURATION),
-                    targetOffsetX = { it / 2 },
-                )
-    }
+    { fadeOut(animationSpec = tween(ANIMATION_DURATION)) }
 
 inline fun <reified T : Any> NavGraphBuilder.appNavComposable(
     typeMap: Map<KType, NavType<*>> = emptyMap(),

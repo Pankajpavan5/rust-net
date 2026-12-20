@@ -7,19 +7,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.englesoft.netspeedindicator.core.service.SpeedMonitorService
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
+import com.englesoft.netspeedindicator.domain.model.SpeedInfo
+import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val trafficStateManager: TrafficStateManager
@@ -27,44 +32,51 @@ class HomeViewModel @Inject constructor(
 
     private val _showStopDialog = MutableStateFlow(false)
     private val _shouldFinishActivity = MutableStateFlow(false)
-    private val _sessionDurationSeconds = MutableStateFlow(0L)
 
-    init {
-        // Derive elapsed session duration from the shared monitoring start time so it
-        // survives this ViewModel being recreated (e.g. switching bottom-nav tabs) and only
-        // resets when monitoring genuinely (re)starts.
-        viewModelScope.launch {
-            trafficStateManager.monitoringStartElapsedRealtime.collectLatest { startTime ->
+    // IMP-013: the 1 Hz session ticker only runs while uiState has a
+    // subscriber (WhileSubscribed), instead of ticking for the whole
+    // lifetime of the ViewModel. flatMapLatest cancels the previous
+    // ticker loop whenever the start stamp changes.
+    private val sessionDurationSeconds: StateFlow<Long> =
+        trafficStateManager.monitoringStartElapsedRealtime
+            .flatMapLatest { startTime ->
                 if (startTime == 0L) {
-                    _sessionDurationSeconds.value = 0L
-                    return@collectLatest
-                }
-                while (true) {
-                    _sessionDurationSeconds.value = (SystemClock.elapsedRealtime() - startTime) / 1000
-                    delay(1000)
+                    flowOf(0L)
+                } else {
+                    kotlinx.coroutines.flow.flow {
+                        while (true) {
+                            emit((SystemClock.elapsedRealtime() - startTime) / 1000)
+                            delay(1000)
+                        }
+                    }
                 }
             }
-        }
-    }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
+    // IMP-014: one combine pass over all seven inputs (the typed
+    // overloads stop at five, so this uses the homogeneous Iterable
+    // overload with Flow<Any?> upcasts; indices are documented
+    // inline). No nested combine + copy cascade per tick.
     val uiState: StateFlow<HomeUiState> = combine(
-        trafficStateManager.isServiceRunning,
-        trafficStateManager.speed,
-        trafficStateManager.dailyUsage,
-        trafficStateManager.peakSpeedBytesPerSecond,
-        _sessionDurationSeconds
-    ) { isRunning, speed, usage, peak, session ->
-        HomeUiState(
-            isServiceRunning = isRunning,
-            currentSpeed = speed,
-            todayUsage = usage,
-            peakSpeed = peak,
-            sessionDurationSeconds = session
+        listOf<Flow<Any?>>(
+            trafficStateManager.isServiceRunning,          // 0: Boolean
+            trafficStateManager.speed,                     // 1: SpeedInfo
+            trafficStateManager.dailyUsage,                // 2: UsageInfo
+            trafficStateManager.peakSpeedBytesPerSecond,   // 3: Long
+            sessionDurationSeconds,                        // 4: Long
+            _showStopDialog,                               // 5: Boolean
+            _shouldFinishActivity                          // 6: Boolean
         )
-    }.combine(_showStopDialog) { state, showDialog ->
-        state.copy(showStopDialog = showDialog)
-    }.combine(_shouldFinishActivity) { state, shouldFinish ->
-        state.copy(shouldFinishActivity = shouldFinish)
+    ) { values ->
+        HomeUiState(
+            isServiceRunning = values[0] as Boolean,
+            currentSpeed = values[1] as SpeedInfo,
+            todayUsage = values[2] as UsageInfo,
+            peakSpeed = values[3] as Long,
+            sessionDurationSeconds = values[4] as Long,
+            showStopDialog = values[5] as Boolean,
+            shouldFinishActivity = values[6] as Boolean
+        )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
