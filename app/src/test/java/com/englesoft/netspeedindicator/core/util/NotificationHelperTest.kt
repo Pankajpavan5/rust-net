@@ -1,5 +1,6 @@
 package com.englesoft.netspeedindicator.core.util
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
@@ -73,6 +74,10 @@ class NotificationHelperTest {
         )
 
         assertNotNull(notification)
+        assertEquals(
+            "Speed: 2.0 MB/s   Signal 85%",
+            notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        )
     }
 
     @Test
@@ -92,6 +97,10 @@ class NotificationHelperTest {
         )
 
         assertNotNull(notification)
+        assertEquals(
+            "Speed: 2.0 MB/s",
+            notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        )
     }
 
     @Test

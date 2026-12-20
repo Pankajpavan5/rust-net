@@ -78,16 +78,17 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 ### Prerequisites
 
 - Android Studio Ladybug or later
-- JDK 11 or later
-- Android SDK 28 or later
+- JDK 21
+- Android SDK platform 37 + build-tools 37, NDK 28.x
+- Rust stable
 - Git
 
 ### Setup Steps
 
 1. **Fork and Clone**
    ```bash
-   git clone https://github.com/ronyaburaihan/NetSpeedIndicator.git
-   cd NetSpeedIndicator
+   git clone https://github.com/Pankajpavan5/rust-net.git
+   cd rust-net
    ```
 
 2. **Open in Android Studio**
@@ -320,18 +321,18 @@ Fixes #456
 2. **Run Tests**
    ```bash
    ./gradlew test
-   ./gradlew connectedAndroidTest
    ```
+   There is no `androidTest` source set.
 
 3. **Check Code Style**
-   ```bash
-   ./gradlew ktlintCheck
-   ```
+   Follow the Kotlin coding conventions; this project has no ktlint plugin.
 
 4. **Build Successfully**
    ```bash
-   ./gradlew build
+   ./gradlew assembleDebug
    ```
+   `./gradlew build` also assembles the signed release variant, which
+   requires the `RELEASE_*` signing variables.
 
 ### PR Template
 
@@ -458,9 +459,9 @@ Follow this order:
 class MyViewModelTest {
     @Test
     fun `loadData success updates state`() = runTest {
-        // Given
-        val useCase = mockk<GetDataUseCase>()
-        coEvery { useCase() } returns Result.Success(mockData)
+        // Given (no mock library in this project: use a hand-written fake,
+        // like app/src/test/.../FakeSpeedRepository.kt)
+        val useCase = FakeGetDataUseCase(result = Result.Success(mockData))
         
         // When
         val viewModel = MyViewModel(useCase)
@@ -499,7 +500,7 @@ fun testDatabaseOperations() = runTest {
 
 ## 💬 Questions?
 
-- Open an [Issue](https://github.com/ronyaburaihan/NetSpeedIndicator/issues)
+- Open an [Issue](https://github.com/Pankajpavan5/rust-net/issues)
 - Email: ronyaburaihan@gmail.com
 
 ## 🙏 Thank You!

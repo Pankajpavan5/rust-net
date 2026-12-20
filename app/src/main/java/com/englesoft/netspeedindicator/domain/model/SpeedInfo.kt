@@ -9,5 +9,9 @@ import androidx.compose.runtime.Immutable
 data class SpeedInfo(
     val downloadBytesPerSecond: Long = 0L,
     val uploadBytesPerSecond: Long = 0L,
-    val totalBytesPerSecond: Long = 0L
+    val totalBytesPerSecond: Long = 0L,
+    // T03-BUG-003: period this rate was measured over. Accumulators must
+    // multiply by it; a rate is not a byte delta. 1 s default keeps
+    // display-only constructions on the legacy cadence.
+    val sampleElapsedMs: Long = 1000L
 )

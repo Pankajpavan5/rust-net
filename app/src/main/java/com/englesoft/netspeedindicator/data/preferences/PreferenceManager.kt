@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,8 +58,10 @@ class PreferenceManager @Inject constructor(
 
     // Polling cadence in seconds (1, 2 or 3). Longer intervals halve
     // TrafficStats wakeups and notification Binder calls per minute.
+    // T03-BUG-028: clamp on read too; a stored value <= 0 would make the
+    // datasource loop spin without delay (the writer already clamps).
     val pollingIntervalSeconds: Flow<Int> =
-        getIntFlow(KEY_POLLING_INTERVAL_SECONDS, 1)
+        getIntFlow(KEY_POLLING_INTERVAL_SECONDS, 1).map { it.coerceIn(1, 3) }
 
     // Persistent monitoring on/off (testing report 4.4): an explicit
     // Stop in Home sets this false so relaunch/boot do not auto-restart

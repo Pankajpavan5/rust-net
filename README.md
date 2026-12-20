@@ -75,7 +75,7 @@ NetSpeed Indicator is a powerful Android application that provides real-time net
 #### 🔄 Background Service
 - Reliable foreground service
 - Automatic restart after device reboot
-- WorkManager health checks
+- Best-effort restart after swipe-from-Recents
 - Crash-resistant implementation
 - Graceful error handling
 
@@ -122,7 +122,7 @@ NetSpeed Indicator follows **Clean Architecture** principles with **MVVM** patte
 │           Data Layer                    │
 │  (Repositories, Data Sources)           │
 │  • Room Database                        │
-│  • DataStore Preferences                │
+│  • SharedPreferences                    │
 │  • Android APIs (TrafficStats, etc.)    │
 └─────────────────────────────────────────┘
 ```
@@ -202,9 +202,8 @@ sealed class Result<out T> {
 - **Compose**: Declarative UI framework
 - **ViewModel**: Lifecycle-aware state management
 - **Room**: Local database
-- **DataStore**: Preferences storage
+- **SharedPreferences**: Preferences storage
 - **Navigation**: Type-safe navigation
-- **WorkManager**: Background task scheduling
 
 ### Libraries & Tools
 - **Material Design 3**: Modern design system
@@ -217,7 +216,7 @@ sealed class Result<out T> {
 - **Version Catalogs**: Centralized dependency management
 - **KSP**: Kotlin Symbol Processing
 - **Min SDK**: 28 (Android 9.0)
-- **Target SDK**: 36 (Android 15)
+- **Compile/Target SDK**: 37
 
 ---
 
@@ -225,16 +224,18 @@ sealed class Result<out T> {
 
 ### Prerequisites
 - Android Studio Ladybug or later
-- JDK 11 or later
-- Android SDK 28 or later
-- Gradle 8.0 or later
+- JDK 21
+- Android SDK platform 37 + build-tools 37, NDK 28.x
+- Rust stable (the Gradle wrapper pins Gradle 9.5.0)
+
+See [BUILDING.md](BUILDING.md) for the full toolchain.
 
 ### Setup Instructions
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/ronyaburaihan/NetSpeedIndicator.git
-   cd NetSpeedIndicator
+   git clone https://github.com/Pankajpavan5/rust-net.git
+   cd rust-net
    ```
 
 2. **Open in Android Studio**
@@ -244,9 +245,15 @@ sealed class Result<out T> {
    - Wait for Gradle sync to complete
 
 3. **Build the project**
+   The APK needs the Rust native library and release signing is guarded.
+   For a debug build (see [BUILDING.md](BUILDING.md) for details):
    ```bash
-   ./gradlew build
+   cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --release \
+     --manifest-path rust/netspeedindicator-bridge/Cargo.toml
+   ./gradlew assembleDebug
    ```
+   `./gradlew build` on a fresh clone fails: it also assembles the release
+   variant, which requires all four `RELEASE_*` signing variables.
 
 4. **Run on device/emulator**
    ```bash
@@ -319,19 +326,13 @@ viewModel.setAppTheme(theme)
 ```
 
 #### Adjust Monitoring Interval
+The polling cadence (1/2/3 s) is a user setting in the app, stored in
+`SharedPreferences`; there is no build-time constant to edit.
+
+#### Adjust Persistence Cadence
 ```kotlin
 // In SpeedMonitorService.kt
-private const val SAVE_INTERVAL_MS = 60_000L // 1 minute
-private const val OPERATION_TIMEOUT_MS = 5_000L // 5 seconds
-```
-
-#### Modify WorkManager Health Check
-```kotlin
-// In ServiceHelper.kt
-val workRequest = PeriodicWorkRequestBuilder<ServiceRestartWorker>(
-    15, // Minutes
-    TimeUnit.MINUTES
-).build()
+private const val PERIODIC_SAVE_INTERVAL_MS = 60_000L // 1 minute
 ```
 
 ---
@@ -341,12 +342,11 @@ val workRequest = PeriodicWorkRequestBuilder<ServiceRestartWorker>(
 ### Run Unit Tests
 ```bash
 ./gradlew test
+# Rust core:
+cargo test --manifest-path rust/netspeedindicator/Cargo.toml
 ```
 
-### Run Instrumented Tests
-```bash
-./gradlew connectedAndroidTest
-```
+There is no `androidTest` source set, so no instrumented test task.
 
 ### Test Coverage
 - Unit tests for ViewModels
@@ -368,7 +368,7 @@ val workRequest = PeriodicWorkRequestBuilder<ServiceRestartWorker>(
 ### Battery Impact
 - **Minimal Battery Drain**: ~1-2% per day
 - **Optimized Notifications**: Updates only when needed
-- **Smart Scheduling**: WorkManager for health checks
+- **Foreground Service**: no WorkManager polling
 - **Doze Mode Compatible**: Survives battery optimization
 
 ---
@@ -419,7 +419,7 @@ Contributions are welcome! Please follow these guidelines:
 
 ## 🐛 Known Issues
 
-Currently, there are no known critical issues. For minor issues and feature requests, please check the [Issues](https://github.com/ronyaburaihan/NetSpeedIndicator/issues) page.
+Currently, there are no known critical issues. For minor issues and feature requests, please check the [Issues](https://github.com/Pankajpavan5/rust-net/issues) page.
 
 ---
 
@@ -496,7 +496,7 @@ If you find this project helpful, please consider:
 ## 📞 Contact & Support
 
 ### Get Help
-- 🐛 [Issue Tracker](https://github.com/ronyaburaihan/NetSpeedIndicator/issues)
+- 🐛 [Issue Tracker](https://github.com/Pankajpavan5/rust-net/issues)
 - 📧 Email: ronyaburaihan@gmail.com
 
 ### Stay Updated
@@ -508,12 +508,12 @@ If you find this project helpful, please consider:
 
 ## 📈 Project Stats
 
-![GitHub stars](https://img.shields.io/github/stars/ronyaburaihan/NetSpeedIndicator?style=social)
-![GitHub forks](https://img.shields.io/github/forks/ronyaburaihan/NetSpeedIndicator?style=social)
-![GitHub watchers](https://img.shields.io/github/watchers/ronyaburaihan/NetSpeedIndicator?style=social)
-![GitHub issues](https://img.shields.io/github/issues/ronyaburaihan/NetSpeedIndicator)
-![GitHub pull requests](https://img.shields.io/github/issues-pr/ronyaburaihan/NetSpeedIndicator)
-![GitHub last commit](https://img.shields.io/github/last-commit/ronyaburaihan/NetSpeedIndicator)
+![GitHub stars](https://img.shields.io/github/stars/Pankajpavan5/rust-net?style=social)
+![GitHub forks](https://img.shields.io/github/forks/Pankajpavan5/rust-net?style=social)
+![GitHub watchers](https://img.shields.io/github/watchers/Pankajpavan5/rust-net?style=social)
+![GitHub issues](https://img.shields.io/github/issues/Pankajpavan5/rust-net)
+![GitHub pull requests](https://img.shields.io/github/issues-pr/Pankajpavan5/rust-net)
+![GitHub last commit](https://img.shields.io/github/last-commit/Pankajpavan5/rust-net)
 
 ---
 

@@ -100,7 +100,7 @@ class SettingsViewModelTest {
         viewModel.onEvent(SettingsUiEvent.OnLockScreenNotificationChanged(false))
         assertFalse(viewModel.uiState.value.lockScreenNotification)
 
-        viewModel.onEvent(SettingsUiEvent.OnNotificationBarChanged(true))
+        viewModel.onEvent(SettingsUiEvent.OnShowUploadSpeedChanged(true))
         assertTrue(viewModel.uiState.value.showUploadSpeed)
 
         collectJob.cancel()

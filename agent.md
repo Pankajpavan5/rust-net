@@ -13,8 +13,8 @@ file.
 | Application id / namespace | `com.englesoft.netspeedindicator` |
 | Repository | `https://github.com/Pankajpavan5/rust-net` |
 | Upstream | `https://github.com/ronyaburaihan/NetSpeedIndicator` (MIT) |
-| Current app version | `versionName = "2.0"`, `versionCode = 2` |
-| Latest GitHub release | `v2.0.0`, asset `NetIndicator-v2.0.0.apk` |
+| Current app version | `versionName = "3.0.2"`, `versionCode = 5` |
+| Latest GitHub release | See the Releases page (current app version 3.0.2) |
 | SDK | `minSdk 28`, `compileSdk 37`, `targetSdk 37` |
 | Toolchain | AGP 9.3.0, Kotlin 2.4.10, JDK 21, Gradle wrapper |
 | Languages | Kotlin/Jetpack Compose UI + pure Rust core via JNI |
@@ -26,7 +26,7 @@ notification and tracks daily and monthly data usage.
 
 ## 2. What the app does
 
-- Starts a foreground service (`dataSync`) when `MainActivity` is created
+- Starts a foreground service (`specialUse`) when `MainActivity` is created
   and also after boot via `BootCompletedReceiver`.
 - Samples `TrafficStats` once per second and publishes download, upload,
   and total speed to the notification and the Jetpack Compose UI.
@@ -39,9 +39,10 @@ notification and tracks daily and monthly data usage.
   notification visibility, upload-speed display, battery optimization,
   OEM auto-start, and a Check for Updates link to this repository's
   Releases page.
-- Pauses polling when the screen is off or there is no default network;
-  resumes on `ACTION_SCREEN_ON` / network available. Reconnect does not
-  permanently kill monitoring during a Wi-Fi↔mobile handover.
+- Pauses polling when the screen is off or the default network has no
+  WiFi/cellular/Ethernet transport; resumes on `ACTION_SCREEN_ON` /
+  transport changes. Reconnect does not permanently kill monitoring
+  during a Wi-Fi↔mobile handover.
 
 ## 3. Architecture in one picture
 
@@ -53,12 +54,11 @@ Kotlin (Android / Compose)
        ▼                              │
   SpeedMonitorService ──> TrafficStateManager (singleton)
        │
-       ├─ GetCurrentSpeedUseCase -> SpeedRepositoryImpl -> SpeedDataSource
-       │                                      (TrafficStats)
-       ├─ GetDailyUsageUseCase / GetMonthlyUsageUseCase
+       ├─ SpeedRepositoryImpl -> SpeedDataSource (TrafficStats)
+       ├─ GetMonthlyUsageUseCase
        │        -> UsageRepositoryImpl -> UsageDataSource (NetworkStatsManager)
        │                              -> Room (UsageDao / AppDatabase)
-       ├─ SaveUsageUseCase -> Room (on pause, midnight, destroy)
+       ├─ UsageRepository -> Room (periodic + pause, midnight, destroy)
        └─ RustBridge (JNI) ──> libnetspeed.so (Rust formatting core)
 
 Rust (pure logic, host-tested)
@@ -83,28 +83,31 @@ permission probe). `rust/netspeedindicator/PORTING.md` maps the original
    notification channel, registers a not-exported screen on/off receiver,
    registers a default `ConnectivityManager.NetworkCallback`, and collects
    the two notification preference flows. Initial `screenOn` comes from
-   `PowerManager.isInteractive`; initial network gate is
-   `connectivityManager.activeNetwork != null`.
+   `PowerManager.isInteractive`; the network gate is
+   `hasInternetTransport()` (WiFi, cellular or Ethernet on the default network).
 3. **Foreground.** `onStartCommand` posts the persistent notification with
-   `FOREGROUND_SERVICE_TYPE_DATA_SYNC` on Android 10+ and starts monitoring
-   only when screen-on and online. `START_STICKY` keeps it alive; a
-   redundant start does not reset session/peak counters.
-4. **Speed loop.** `startMonitoring` loads today's base, cancels/restarts
-   the polling job when needed, then collects the 1 Hz speed Flow:
-   `TrafficStats` deltas → `SpeedInfo` → `TrafficStateManager` →
-   notification and UI. The delta math is in `SpeedDataSource`; the safe
-   signed/zero handling and Rust mirror are in `speed_source.rs`.
+   `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` on Android 34+ (untyped below) and
+   starts monitoring only when screen-on and an internet transport exists.
+   `START_STICKY` keeps it alive; a redundant start does not reset
+   session/peak counters.
+4. **Speed loop.** `startMonitoringLocked` loads today's base, cancels/
+   restarts the polling job when needed, then collects the speed Flow:
+   `TrafficStats` deltas with the measured period → `SpeedInfo` →
+   `TrafficStateManager` → notification and UI. The delta math is in
+   `SpeedDataSource`; the safe signed/zero handling and Rust mirror are in
+   `speed_source.rs`. A stream failure retries with capped backoff.
 5. **Usage model.** The service keeps only primitive `Long` counters and a
    primitive base snapshot (`baseDate`, `baseWifiRxBytes`, …). Live usage is
-   `base + session`. On midnight rollover the collector reloads today's base
-   after saving yesterday. No periodic Room writes: a snapshot is saved on
-   pause, before a base reset, and once in `onDestroy` via `runBlocking`.
+   `base + session`, accumulated as rate × measured period. On midnight
+   rollover the collector saves and re-syncs yesterday, then reloads today's
+   base. A snapshot is also saved every 60 s while running, on pause, and
+   once in `onDestroy` (bounded async save, no `runBlocking`).
    With Usage Access, `UsageRepositoryImpl` syncs `NetworkStatsManager`
    data into Room on demand; without it, Room is the only source.
 6. **Idle behavior.** Screen off cancels the polling job and publishes an
-   idle zero notification; network loss with no active default network does
-   the same. Handover (`onAvailable(new)` then `onLost(old)`) does not go
-   idle because `activeNetwork` is checked. A status-bar-visibility idle
+   idle zero notification; losing WiFi/cellular/Ethernet on the default
+   network does the same (re-evaluated on available/lost/capabilities
+   changes, so handover does not go idle). A status-bar-visibility idle
    state is intentionally not implemented: a background service has no
    public API for it without an overlay window.
 7. **UI binding.** Screens use `collectAsStateWithLifecycle`; ViewModels use
@@ -116,9 +119,10 @@ permission probe). `rust/netspeedindicator/PORTING.md` maps the original
    `getByDateRange`, `getByMonth`, `observeByDate`, and delete-before
    semantics in `UsageDao`. Preferences use SharedPreferences file
    `app_preferences`, *not* DataStore.
-9. **Restart.** Boot receiver handles `BOOT_COMPLETED` and
-   `QUICKBOOT_POWERON`. `onTaskRemoved` schedules an AlarmManager restart
-   so the service survives being swiped from Recents.
+9. **Restart.** Boot receiver handles `BOOT_COMPLETED` only (exported =
+   false; it is a protected broadcast). `onTaskRemoved` schedules a
+   best-effort AlarmManager foreground-service restart, so the service may
+   survive being swiped from Recents.
 
 ## 5. Where to change things
 
@@ -142,7 +146,7 @@ lines; the Rust core deliberately has zero dependencies.
 
 Declared in `AndroidManifest.xml`:
 `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `FOREGROUND_SERVICE`,
-`FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `PACKAGE_USAGE_STATS`
+`FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `PACKAGE_USAGE_STATS`
 (manual Usage Access grant), `RECEIVE_BOOT_COMPLETED`,
 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
 
@@ -153,7 +157,7 @@ Settings helpers: `PermissionUtils` (Usage Access), `AutoStartPermissionUtils`
 ## 7. Tests and verification
 
 - Rust core: `cargo test --manifest-path rust/netspeedindicator/Cargo.toml`
-  (currently 120 tests). On this phone's `noexec` storage use
+  (currently 128 tests). On this phone's `noexec` storage use
   `CARGO_TARGET_DIR="$TMPDIR/netspeedindicator-target"`.
 - Bridge: `cargo test --manifest-path rust/netspeedindicator-bridge/Cargo.toml`.
 - Database module port: `cargo test --manifest-path rust/database-module/Cargo.toml`.
@@ -178,18 +182,16 @@ Settings helpers: `PermissionUtils` (Usage Access), `AutoStartPermissionUtils`
   `rust-net-r8-mapping`.
 - Native lib is built only for `arm64-v8a` with cargo-ndk from the bridge
   crate directory. Other ABIs will not load `RustBridge`.
-- Current release: https://github.com/Pankajpavan5/rust-net/releases/tag/v2.0.0
+- Current release: see https://github.com/Pankajpavan5/rust-net/releases (3.0.2)
 - Working build docs: `BUILDING.md`, `CHANGELOG.md`.
 
 ## 9. Known traps / stale docs
 
-- `README.md` is upstream text: it claims Kotlin-only, DataStore,
-  WorkManager health checks, a custom `Result` wrapper, target SDK 36, and
-  a 60s save interval. The actual code uses SharedPreferences, no
-  WorkManager, Kotlin's stdlib `Result`, target/compile 37, and no periodic
-  save loop. Do not use README as a source of truth.
-- `strings.xml` `version_text` says "Version 2.4.0" and is unused; the real
-  version comes from Gradle.
+- `README.md` was inherited upstream text and has had its toolchain/
+  dependency claims corrected for this snapshot; it is still less precise
+  than this file. Trust the code and this file.
+- The real version comes from Gradle (`versionName`/`versionCode`), not
+  from a string resource.
 - The Rust skill tool can serve a stale cache after edits. The `/gitbuild`
   and `/rustport` commands read their SKILL.md from disk directly.
 - On shared/phone storage `git` may report "dubious ownership"; use

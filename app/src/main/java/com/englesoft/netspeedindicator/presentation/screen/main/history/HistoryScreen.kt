@@ -86,8 +86,10 @@ private fun HistoryScreenContent(
     // LocalDate.now() per row.
     val today = LocalDate.now()
 
-    val targetMonthPrefix = remember(selectedMonthIndex) {
-        YearMonth.now().minusMonths(selectedMonthIndex.toLong())
+    // T03-BUG-004: key on today too, so a month rollover while the
+    // process survives cannot keep a stale yyyy-MM prefix.
+    val targetMonthPrefix = remember(selectedMonthIndex, today) {
+        YearMonth.from(today).minusMonths(selectedMonthIndex.toLong())
             .format(YEAR_MONTH_FORMATTER)
     }
 
@@ -134,7 +136,7 @@ private fun HistoryScreenContent(
                 val yearMonth = YearMonth.parse(targetMonthPrefix)
                 val startOfMonth = yearMonth.atDay(1)
                 val endOfMonth =
-                    if (selectedMonthIndex == 0) LocalDate.now()
+                    if (selectedMonthIndex == 0) today
                     else yearMonth.atEndOfMonth()
                 "${startOfMonth.format(MONTH_DAY_FORMATTER)} - " +
                     "${endOfMonth.format(MONTH_DAY_FORMATTER)}"

@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.englesoft.netspeedindicator.R
@@ -61,7 +62,6 @@ fun AppBottomNavigation(
     containerColor: Color = MaterialTheme.colorScheme.surface
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
 
     Box(
         modifier = Modifier
@@ -86,7 +86,9 @@ fun AppBottomNavigation(
             verticalAlignment = Alignment.CenterVertically
         ) {
             NAV_ITEMS.forEach { item ->
-                val isSelected = currentRoute == item.route::class.qualifiedName
+                // T03-BUG-012: match the destination's route by type, not by
+                // class name (R8 renames it; the serialized route does not).
+                val isSelected = navBackStackEntry?.destination?.hasRoute(item.route::class) == true
 
                 AppBottomNavigationItem(
                     item = item,

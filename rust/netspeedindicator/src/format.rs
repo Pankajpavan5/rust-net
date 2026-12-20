@@ -39,6 +39,12 @@ fn format_half_up_into(out: &mut String, value: f64, decimals: u32) {
     }
 }
 
+/// Rounded numeric value (half away from zero), for unit-boundary promotion.
+fn round_half_up_value(value: f64, decimals: u32) -> f64 {
+    let scale = 10f64.powi(i32::try_from(decimals).unwrap_or(0));
+    (value * scale).round() / scale
+}
+
 /// Formats `value` with `decimals` digits, rounding half away from zero.
 fn format_half_up(value: f64, decimals: u32) -> String {
     let mut out = String::new();
@@ -53,6 +59,26 @@ pub struct FormatUtils;
 const BYTE_UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
 const SPEED_UNITS: [&str; 5] = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
 
+/// Group index from the original floating-point ratio. One source for the
+/// group math so value-only and unit-only paths need only the half they use
+/// (T03-IMP-001). Callers must handle < 1024 and negative input themselves.
+fn speed_group(bytes_per_second: i64) -> i32 {
+    ((bytes_per_second as f64).log10() / 1024f64.log10()) as i32
+}
+
+/// Value and group after rounding, promoting one group when the displayed
+/// value would read `1024.0` (T03-BUG-019). Group is uncapped: the unit
+/// caller caps it, matching the preserved value/unit asymmetry.
+fn speed_value_group(bytes_per_second: i64) -> (f64, i32) {
+    let group = speed_group(bytes_per_second);
+    let value = bytes_per_second as f64 / 1024f64.powi(group);
+    if round_half_up_value(value, 1) >= 1024.0 {
+        (value / 1024.0, group + 1)
+    } else {
+        (value, group)
+    }
+}
+
 impl FormatUtils {
     /// Formats bytes human-readably, e.g. `"1.52 GB"`, `"250.1 MB"`, `"10 KB"`.
     /// Non-positive input is `"0 B"`.
@@ -62,14 +88,26 @@ impl FormatUtils {
             return "0 B".to_owned();
         }
         let digit_groups = ((bytes as f64).ln() / 1024f64.ln()) as i32;
-        let digit_groups = digit_groups.min(i32::try_from(BYTE_UNITS.len() - 1).unwrap_or(0));
-        let value = bytes as f64 / 1024f64.powi(digit_groups);
-        let unit = BYTE_UNITS[usize::try_from(digit_groups).unwrap_or(0)];
-        let decimals = match digit_groups {
+        let mut digit_groups = digit_groups.min(i32::try_from(BYTE_UNITS.len() - 1).unwrap_or(0));
+        let mut value = bytes as f64 / 1024f64.powi(digit_groups);
+        let mut decimals = match digit_groups {
             0 | 1 => 0,
             2 => 1,
             _ => 2,
         };
+        // T03-BUG-019: rounding must not print "1024 KB".
+        if digit_groups < i32::try_from(BYTE_UNITS.len() - 1).unwrap_or(0)
+            && round_half_up_value(value, decimals) >= 1024.0
+        {
+            digit_groups += 1;
+            value /= 1024.0;
+            decimals = match digit_groups {
+                0 | 1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+        }
+        let unit = BYTE_UNITS[usize::try_from(digit_groups).unwrap_or(0)];
         let mut out = String::new();
         format_half_up_into(&mut out, value, decimals);
         out.push(' ');
@@ -86,10 +124,9 @@ impl FormatUtils {
         if bytes_per_second < 1024 {
             return format!("{bytes_per_second} B/s");
         }
-        let digit_groups = ((bytes_per_second as f64).log10() / 1024f64.log10()) as i32;
-        let digit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
-        let value = bytes_per_second as f64 / 1024f64.powi(digit_groups);
-        let unit = SPEED_UNITS[usize::try_from(digit_groups).unwrap_or(0)];
+        let (value, digit_groups) = speed_value_group(bytes_per_second);
+        let unit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
+        let unit = SPEED_UNITS[usize::try_from(unit_groups).unwrap_or(0)];
         let mut out = String::new();
         format_half_up_into(&mut out, value, 1);
         out.push(' ');
@@ -131,8 +168,7 @@ impl FormatUtils {
         if bytes_per_second < 1024 {
             return (bytes_per_second.to_string(), "B/s".to_owned());
         }
-        let digit_groups = ((bytes_per_second as f64).log10() / 1024f64.log10()) as i32;
-        let value = bytes_per_second as f64 / 1024f64.powi(digit_groups);
+        let (value, digit_groups) = speed_value_group(bytes_per_second);
         let unit_groups = digit_groups.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
         (
             format_half_up(value, 1),
@@ -143,13 +179,25 @@ impl FormatUtils {
     /// Numeric part of [`FormatUtils::format_speed`] (group uncapped).
     #[must_use]
     pub fn format_speed_value(bytes_per_second: i64) -> String {
-        Self::format_speed_parts(bytes_per_second).0
+        if bytes_per_second < 0 {
+            return "0".to_owned();
+        }
+        if bytes_per_second < 1024 {
+            return bytes_per_second.to_string();
+        }
+        let (value, _) = speed_value_group(bytes_per_second);
+        format_half_up(value, 1)
     }
 
     /// Unit part of [`FormatUtils::format_speed`] (group capped at TB/s).
     #[must_use]
     pub fn format_speed_unit(bytes_per_second: i64) -> String {
-        Self::format_speed_parts(bytes_per_second).1
+        if bytes_per_second < 1024 {
+            return SPEED_UNITS[0].to_owned();
+        }
+        let (_, group) = speed_value_group(bytes_per_second);
+        let group = group.min(i32::try_from(SPEED_UNITS.len() - 1).unwrap_or(0));
+        SPEED_UNITS[usize::try_from(group).unwrap_or(0)].to_owned()
     }
 
     /// Numeric part of [`FormatUtils::format_bytes`] (group uncapped).
@@ -161,13 +209,25 @@ impl FormatUtils {
         if bytes < 1024 {
             return bytes.to_string();
         }
-        let digit_groups = ((bytes as f64).log10() / 1024f64.log10()) as i32;
-        let value = bytes as f64 / 1024f64.powi(digit_groups);
-        let decimals = match digit_groups {
+        let mut digit_groups = ((bytes as f64).log10() / 1024f64.log10()) as i32;
+        let mut value = bytes as f64 / 1024f64.powi(digit_groups);
+        let mut decimals = match digit_groups {
             1 => 0,
             2 => 1,
             _ => 2,
         };
+        // T03-BUG-019: promote instead of printing "1024".
+        if digit_groups < i32::try_from(BYTE_UNITS.len() - 1).unwrap_or(0)
+            && round_half_up_value(value, decimals) >= 1024.0
+        {
+            digit_groups += 1;
+            value /= 1024.0;
+            decimals = match digit_groups {
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+        }
         format_half_up(value, decimals)
     }
 
@@ -184,6 +244,17 @@ impl FormatUtils {
         while value >= 1024.0 && index < units.len() - 1 {
             value /= 1024.0;
             index += 1;
+        }
+        // T03-BUG-019: match the rounded value shown by format_bytes.
+        if index < units.len() - 1 {
+            let decimals = match index {
+                0 | 1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            if round_half_up_value(value, decimals) >= 1024.0 {
+                index += 1;
+            }
         }
         units[index].to_owned()
     }
@@ -272,6 +343,20 @@ mod tests {
         assert_eq!(FormatUtils::format_duration(0), "00:00:00");
         assert_eq!(FormatUtils::format_duration(65), "00:01:05");
         assert_eq!(FormatUtils::format_duration(7200), "02:00:00");
+    }
+
+    #[test]
+    fn unit_boundary_rounding_promotes_instead_of_printing_1024() {
+        // T03-BUG-019: 1048575 B rounds to 1024.0 KB, which must be 1.0 MB.
+        assert_eq!(FormatUtils::format_speed(1048575), "1.0 MB/s");
+        assert_eq!(FormatUtils::format_speed_value(1048575), "1.0");
+        assert_eq!(FormatUtils::format_speed_unit(1048575), "MB/s");
+        assert_eq!(FormatUtils::format_bytes(1048575), "1.0 MB");
+        assert_eq!(FormatUtils::format_bytes_value(1048575), "1.0");
+        assert_eq!(FormatUtils::format_bytes_unit(1048575), "MB");
+        // Control: the exact boundary already promoted.
+        assert_eq!(FormatUtils::format_speed(1048576), "1.0 MB/s");
+        assert_eq!(FormatUtils::format_bytes(1048576), "1.0 MB");
     }
 
     #[test]

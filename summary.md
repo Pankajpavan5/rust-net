@@ -1,7 +1,8 @@
 # Project summary — Net Indicator (`rust-net`)
 
-Status as of 2026-12-18. Source of truth: code, `agent.md`, `file.md`,
-`CHANGELOG.md`. The upstream `README.md` is stale in places.
+Status as of 2026-12-20. Source of truth: code, `agent.md`, `file.md`,
+`CHANGELOG.md`. `README.md` has been corrected for this snapshot but is
+still less precise than `agent.md`.
 
 ## What this project is
 
@@ -13,12 +14,9 @@ mobile usage per day and per month.
 - Package: `com.englesoft.netspeedindicator`
 - Repository: https://github.com/Pankajpavan5/rust-net
 - Upstream: https://github.com/ronyaburaihan/NetSpeedIndicator (MIT)
-- Current release: `v2.0.0`, APK `NetIndicator-v2.0.0.apk`
-- App version: `2.0` / code `2`
+- Current release: see https://github.com/Pankajpavan5/rust-net/releases
+- App version: `3.0.2` / code `5`
 - SDK: min 28, compile/target 37, JDK 21, AGP 9.3.0, Kotlin 2.4.10
-
-The v2.0.0 release is live:
-https://github.com/Pankajpavan5/rust-net/releases/tag/v2.0.0
 
 ## Architecture
 
@@ -30,7 +28,7 @@ Hybrid Kotlin + Rust:
   aggregation, mapper, state models, preference model, and repository
   logic. It is host-tested with no Android dependencies.
 - **JNI bridge** (`RustBridge.kt` → `libnetspeed.so`) exposes five
-  formatting functions used by the notification path. The native library
+  four formatting functions used by the notification path. The native library
   is built for `arm64-v8a` only.
 
 Data flow:
@@ -60,7 +58,7 @@ ViewModel reference is retained by the service.
 - Boot restart and restart after swipe-from-Recents.
 - Settings → Check for Updates opens the GitHub Releases page.
 
-## v2.0 changes
+## v2.0 changes (historical; 3.x in CHANGELOG-v3.md)
 
 1. **Idle states**: screen-off cancels polling; screen-on resumes. No
    default network pauses monitoring and posts an idle notification.
@@ -83,7 +81,7 @@ Full list, including deferred items, is in `CHANGELOG.md`.
 - `app/src/main/java/...` — Kotlin app: `core`, `data`, `domain`,
   `presentation`.
 - `app/src/test/...` — Robolectric/JUnit unit tests.
-- `rust/netspeedindicator/` — pure Rust core, 18 modules, 120 tests.
+- `rust/netspeedindicator/` — pure Rust core, 18 modules, 128 tests.
 - `rust/netspeedindicator-bridge/` — JNI `cdylib`.
 - `rust/database-module/` — ported Hilt database provider logic.
 - `.github/workflows/build-apk.yml` — APK build pipeline.
@@ -112,7 +110,7 @@ Release build: Rust host tests → Rust `.so` → decode keystore →
 `assembleRelease` with R8 → signed APK + R8 mapping artifact. Signing
 secrets live on GitHub; local keystore backup is in `~/.rust-net-signing/`.
 
-The v2.0.0 asset SHA-256:
+The historical v2.0.0 asset SHA-256:
 `eea51a32d3d92f6c76acbf09396973f71708d11ad65e99b6ffac70fce68d34ef`.
 
 ## Runtime measurement
@@ -134,19 +132,18 @@ Sampler script (outside repo):
   bridge.
 - Status-bar-visibility idle detection is not implemented; no public API
   exists for a background service without an overlay.
-- Without Usage Access and after a process kill, in-memory usage delta
-  since the last pause can be lost — deliberate trade-off after removing
-  periodic Room writes.
+- Without Usage Access, a process kill can still lose up to 60 s of usage
+  (periodic save), and traffic during screen-off gaps is not counted;
+  the final save in `onDestroy` is bounded-async.
 - Kotlin suite has not yet been proven green in CI after the latest fixes;
   release-only runs skip the debug/test gate by request.
-- `README.md` claims Kotlin-only, DataStore, WorkManager, target 36, and a
-  custom `Result` wrapper. Actual code uses Kotlin+Rust, SharedPreferences,
-  no WorkManager, target 37, and stdlib `Result`.
+- `README.md` has been corrected (JDK 21, SDK 37, SharedPreferences, no
+  WorkManager, debug build path), but trust the code and `agent.md`.
 
 ## Next sensible steps
 
 1. Run one `build_mode=debug` CI gate to prove all Kotlin tests pass.
-2. Install `NetIndicator-v2.0.0.apk` and smoke-test icon, History,
+2. Install the current release APK and smoke-test icon, History,
    Settings update row, screen-off pause, and reconnect.
 3. Re-measure RAM/CPU after any further performance change using the
    read-only checker.

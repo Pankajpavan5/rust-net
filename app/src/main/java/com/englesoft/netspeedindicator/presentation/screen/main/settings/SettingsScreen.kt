@@ -204,7 +204,7 @@ private fun SettingsScreenContent(
                         trailingContent = {
                             CustomSwitch(
                                 checked = uiState.showUploadSpeed,
-                                onCheckedChange = { onEvent(SettingsUiEvent.OnNotificationBarChanged(it)) }
+                                onCheckedChange = { onEvent(SettingsUiEvent.OnShowUploadSpeedChanged(it)) }
                             )
                         }
                     )

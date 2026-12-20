@@ -66,7 +66,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.OnDynamicColorChanged -> preferenceManager.setDynamicColor(event.enabled)
             is SettingsUiEvent.OnLockScreenNotificationChanged ->
                 preferenceManager.setLockScreenNotification(event.enabled)
-            is SettingsUiEvent.OnNotificationBarChanged -> preferenceManager.setShowUploadSpeed(event.enabled)
+            is SettingsUiEvent.OnShowUploadSpeedChanged -> preferenceManager.setShowUploadSpeed(event.enabled)
             SettingsUiEvent.OnRequestUsagePermission -> PermissionUtils.openUsageAccessSettings(context)
             SettingsUiEvent.OnRequestBatteryOptimization -> requestDisableBatteryOptimization()
             SettingsUiEvent.OnRequestAutoStart -> AutoStartPermissionUtils.requestAutoStartPermission(context)

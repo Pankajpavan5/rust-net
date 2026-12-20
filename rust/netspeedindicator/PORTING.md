@@ -187,9 +187,9 @@ inputs and stay Kotlin-side entirely.
   `2` dark, else system), effective dark flag, and dynamic-colour
   scheme choice (dynamic only when enabled and SDK ≥ 31).
 
-## Test mapping (61 original tests → Rust)
+## Test mapping (original Kotlin tests → Rust)
 
-All 61 original `@Test`s have a named Rust counterpart (snake_case of
+All original `@Test`s have a named Rust counterpart (snake_case of
 the original test name) in the module named in the per-file table:
 FormatUtilsTest 12/12, TrafficStateManagerTest 5/5,
 UsageMapperTest 5/5, PreferenceManagerTest 8/8,
@@ -227,7 +227,10 @@ home gauge percentages/dominant/label (3), preferences raw
 keys/file name and wrong-type divergence (2), notification icon
 defaults/sizing and service category (3), settings theme-wrap,
 theme mapping/dynamic gate, resume-recheck/effects (4); boot edge
-cases folded into its 3 mapped tests. Total: **116 passed**.
+cases folded into its 3 mapped tests. Total at the port: 116.
+Current suite (2026-12-20, this snapshot): **127 passed** — the Kotlin
+tests changed after the port (59 `@Test` on disk), and characterization
+tests were added; the per-file breakdown above is historical.
 Strengthened mapped tests (no count change): `get_by_date`
 delegation now uses a recording fake asserting the exact date
 string passed (and its `Result` return); channel description and
@@ -371,7 +374,7 @@ ran with `CARGO_TARGET_DIR="$TMPDIR/netspeedindicator-target"`
 
 ```bash
 cargo build        # Finished dev profile, exit 0
-cargo test         # test result: ok. 116 passed; 0 failed; 0 ignored (0 doc-tests)
+cargo test         # test result: ok. 127 passed; 0 failed; 0 ignored (0 doc-tests)
 cargo clippy --all-targets -- -D warnings   # clean, exit 0
 cargo fmt --check  # clean, exit 0
 ```

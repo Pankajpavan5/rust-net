@@ -16,8 +16,8 @@ android {
         applicationId = "com.englesoft.netspeedindicator"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
-        versionName = "3.0.1"
+        versionCode = 5
+        versionName = "3.0.2"
 
         // BUG-005: libnetspeed.so is only built for arm64-v8a.
         ndk {
@@ -139,7 +139,13 @@ gradle.taskGraph.whenReady {
         it.name == "assembleRelease" || it.name == "bundleRelease" ||
             it.name == "packageRelease" || it.name == "packageReleaseBundle"
     }
-    if (buildsRelease) {
+    // T03-BUG-007: Android Studio / `-P` builds inject signing as project
+    // properties, a legitimate AGP signing source; do not reject them.
+    val injectedSigning = listOf(
+        "android.injected.signing.store.file", "android.injected.signing.store.password",
+        "android.injected.signing.key.alias", "android.injected.signing.key.password"
+    ).all { project.hasProperty(it) }
+    if (buildsRelease && !injectedSigning) {
         val missing = listOf(
             "RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD",
             "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"

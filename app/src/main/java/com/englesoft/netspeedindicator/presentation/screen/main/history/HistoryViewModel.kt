@@ -8,11 +8,16 @@ import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.usecase.GetMonthlyUsageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -72,14 +77,28 @@ class HistoryViewModel @Inject constructor(
         loadDailyUsage(monthsBack)
     }
 
-    /** Overlays the live, in-memory "today" reading onto any calendar that contains today, as it streams in (BUG-016). */
+    /**
+     * Overlays the live, in-memory "today" reading onto any calendar that
+     * contains today, as it streams in (BUG-016).
+     *
+     * T03-IMP-003: only while the UI actually subscribes to [uiState].
+     * A plain collector would pin TrafficStateManager's 1 Hz publisher for
+     * the ViewModel's whole lifetime, defeating its no-subscriber skip.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeRealtimeUsage() {
         viewModelScope.launch {
-            trafficStateManager.dailyUsage.collect { liveUsage ->
-                if (_selectedMonthIndex.value in TODAY_INDICES && !_isLoading.value) {
-                    _dailyUsage.value = mergeLiveUsage(_dailyUsage.value, liveUsage)
+            uiState.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .flatMapLatest { subscribed ->
+                    if (subscribed) trafficStateManager.dailyUsage else emptyFlow()
                 }
-            }
+                .collect { liveUsage ->
+                    if (_selectedMonthIndex.value in TODAY_INDICES && !_isLoading.value) {
+                        _dailyUsage.value = mergeLiveUsage(_dailyUsage.value, liveUsage)
+                    }
+                }
         }
     }
 
@@ -100,6 +119,11 @@ class HistoryViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load usage history for monthsBack=$monthsBack", e)
+                // T03-BUG-029: never leave the previous month's rows under
+                // the newly selected chip.
+                if (requestId == loadRequestId) {
+                    _dailyUsage.value = emptyList()
+                }
             } finally {
                 if (requestId == loadRequestId) {
                     _isLoading.value = false

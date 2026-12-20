@@ -20,7 +20,9 @@ import javax.inject.Singleton
 @Singleton
 class SpeedDataSource @Inject constructor() {
 
-    fun observeSpeed(intervalMs: Long = 1000L): Flow<Pair<Long, Long>> = flow {
+    // Triple(downloadBps, uploadBps, measuredElapsedMs): consumers need the
+    // period to turn a rate back into bytes (T03-BUG-003).
+    fun observeSpeed(intervalMs: Long = 1000L): Flow<Triple<Long, Long, Long>> = flow {
         var lastRxBytes = TrafficStats.getTotalRxBytes()
         var lastTxBytes = TrafficStats.getTotalTxBytes()
         var lastElapsedMs = SystemClock.elapsedRealtime()
@@ -72,8 +74,14 @@ class SpeedDataSource @Inject constructor() {
                 nextDeadlineMs = currentElapsedMs + intervalMs
             }
 
-            // Emit speed (download, upload) in bytes/sec
-            emit(Pair(downloadSpeed.coerceAtLeast(0), uploadSpeed.coerceAtLeast(0)))
+            // Emit speed (download, upload) in bytes/sec with its period
+            emit(
+                Triple(
+                    downloadSpeed.coerceAtLeast(0),
+                    uploadSpeed.coerceAtLeast(0),
+                    timeDeltaMs.coerceAtLeast(0)
+                )
+            )
         }
     }
 }

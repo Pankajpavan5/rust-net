@@ -149,7 +149,16 @@ impl<O: DatabaseOpener> DatabaseModule<O> {
         if let Some(database) = self.database.get() {
             return Ok(database);
         }
-        let _guard = self.init_lock.lock().expect("database init lock poisoned");
+        // T03-BUG-001: a panicking opener poisons this mutex, but the guarded
+        // data is `()` and the double-check below re-establishes the
+        // invariant, so recover instead of failing every later call.
+        // T03-BUG-001: a panicking opener poisons this mutex, but the guarded
+        // data is `()` and the double-check below re-establishes the
+        // invariant, so recover instead of failing every later call.
+        let _guard = self
+            .init_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(database) = self.database.get() {
             return Ok(database);
         }
@@ -232,6 +241,7 @@ mod tests {
     struct FakeOpener {
         calls: Mutex<Vec<RecordedCall>>,
         fail_first_call: bool,
+        panic_first_call: bool,
     }
 
     impl FakeOpener {
@@ -254,17 +264,25 @@ mod tests {
             name: &str,
             policy: MigrationPolicy,
         ) -> Result<FakeDatabase, FakeOpenError> {
-            let mut calls = self.calls.lock().expect("fake opener lock poisoned");
-            calls.push(RecordedCall {
-                context_id: context.id,
-                name: name.to_owned(),
-                policy,
-            });
-            if self.fail_first_call && calls.len() == 1 {
+            // Release the fixture lock before any panic/error return so the
+            // test only exercises production-lock poisoning.
+            let call_index = {
+                let mut calls = self.calls.lock().expect("fake opener lock poisoned");
+                calls.push(RecordedCall {
+                    context_id: context.id,
+                    name: name.to_owned(),
+                    policy,
+                });
+                calls.len()
+            };
+            if self.fail_first_call && call_index == 1 {
                 return Err(FakeOpenError);
             }
+            if self.panic_first_call && call_index == 1 {
+                panic!("fake opener panic");
+            }
             Ok(FakeDatabase {
-                id: calls.len() as u32,
+                id: call_index as u32,
             })
         }
     }
@@ -332,6 +350,7 @@ mod tests {
             FakeOpener {
                 calls: Mutex::new(Vec::new()),
                 fail_first_call: true,
+                panic_first_call: false,
             },
             DatabaseConfig::new("test-database-name"),
         );
@@ -347,6 +366,29 @@ mod tests {
             .expect("retry after failure must open the database");
         assert_eq!(database.id, 2);
         assert_eq!(module.opener.calls().len(), 2);
+    }
+
+    #[test]
+    fn opener_panic_does_not_poison_later_open_attempts() {
+        let module = DatabaseModule::new(
+            FakeOpener {
+                calls: Mutex::new(Vec::new()),
+                fail_first_call: false,
+                panic_first_call: true,
+            },
+            DatabaseConfig::new("test-database-name"),
+        );
+        let context = FakeContext { id: 9 };
+
+        let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            module.provide_app_database(&context)
+        }));
+        assert!(first.is_err(), "first open must panic");
+
+        let database = module
+            .provide_app_database(&context)
+            .expect("retry after a panicking opener must open the database");
+        assert_eq!(database.id, 2);
     }
 
     #[test]

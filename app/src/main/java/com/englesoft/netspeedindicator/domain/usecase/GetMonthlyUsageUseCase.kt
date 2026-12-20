@@ -2,6 +2,7 @@ package com.englesoft.netspeedindicator.domain.usecase
 
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.repository.UsageRepository
+import java.time.Clock
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -17,6 +18,8 @@ import javax.inject.Inject
 class GetMonthlyUsageUseCase @Inject constructor(
     private val usageRepository: UsageRepository
 ) {
+    /** Test seam (T03-BUG-009): override with a fixed clock in tests. */
+    internal var clock: Clock = Clock.systemDefaultZone()
     /**
      * Build a day-by-day usage calendar, zero-filling any days with no recorded usage.
      *
@@ -27,12 +30,16 @@ class GetMonthlyUsageUseCase @Inject constructor(
      */
     suspend fun getMonthCalendar(monthsBack: Int): List<UsageInfo> {
         val monthOffsets = if (monthsBack <= 1) listOf(monthsBack) else (0 until monthsBack).toList()
-        val today = LocalDate.now()
+        // T03-BUG-005: one clock snapshot for the whole load. Re-reading the
+        // clock per month across the DB suspension could pair today's day with
+        // next month's calendar (duplicate dates) at a rollover.
+        val today = LocalDate.now(clock)
+        val currentMonth = YearMonth.from(today)
         val dayFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         val monthFormatter = DateTimeFormatter.ofPattern("yyyy-MM")
 
         return monthOffsets.flatMap { offset ->
-            val targetMonth = YearMonth.now().minusMonths(offset.toLong())
+            val targetMonth = currentMonth.minusMonths(offset.toLong())
             val dbUsageMap = usageRepository.getMonthlyUsage(targetMonth.format(monthFormatter))
                 .associateBy { it.date }
 

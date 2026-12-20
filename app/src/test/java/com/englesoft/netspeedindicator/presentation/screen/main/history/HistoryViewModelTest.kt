@@ -15,8 +15,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.time.Clock
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 @RunWith(RobolectricTestRunner::class)
@@ -29,11 +31,20 @@ class HistoryViewModelTest {
     private lateinit var trafficStateManager: TrafficStateManager
     private lateinit var viewModel: HistoryViewModel
 
+    // T03-BUG-009: fixed clock, so month-boundary runs cannot flake.
+    private val fixedDate: LocalDate = LocalDate.of(2026, 1, 15)
+
     @Before
     fun setUp() {
         repository = FakeUsageRepository()
         trafficStateManager = TrafficStateManager()
-        viewModel = HistoryViewModel(GetMonthlyUsageUseCase(repository), trafficStateManager)
+        val useCase = GetMonthlyUsageUseCase(repository).apply {
+            clock = Clock.fixed(
+                fixedDate.atStartOfDay(ZoneOffset.UTC).toInstant(),
+                ZoneOffset.UTC
+            )
+        }
+        viewModel = HistoryViewModel(useCase, trafficStateManager)
     }
 
     @Test
@@ -44,7 +55,7 @@ class HistoryViewModelTest {
         val state = viewModel.uiState.value
         assertEquals(0, state.selectedMonthIndex)
         assertFalse(state.isLoading)
-        assertEquals(LocalDate.now().dayOfMonth, state.dailyUsage.size)
+        assertEquals(fixedDate.dayOfMonth, state.dailyUsage.size)
 
         collectJob.cancel()
     }
@@ -59,7 +70,7 @@ class HistoryViewModelTest {
 
         val state = viewModel.uiState.value
         assertEquals(1, state.selectedMonthIndex)
-        assertEquals(YearMonth.now().minusMonths(1).lengthOfMonth(), state.dailyUsage.size)
+        assertEquals(YearMonth.from(fixedDate).minusMonths(1).lengthOfMonth(), state.dailyUsage.size)
 
         collectJob.cancel()
     }
@@ -69,7 +80,7 @@ class HistoryViewModelTest {
         val collectJob = launch { viewModel.uiState.collect {} }
         advanceUntilIdle()
 
-        val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+        val todayStr = fixedDate.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         trafficStateManager.updateDailyUsage(UsageInfo(date = todayStr, wifiRxBytes = 12345L))
         advanceUntilIdle()
 
@@ -86,7 +97,7 @@ class HistoryViewModelTest {
         viewModel.onEvent(HistoryUiEvent.OnSelectMonth(1))
         advanceUntilIdle()
 
-        val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+        val todayStr = fixedDate.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         trafficStateManager.updateDailyUsage(UsageInfo(date = todayStr, wifiRxBytes = 999L))
         advanceUntilIdle()
 

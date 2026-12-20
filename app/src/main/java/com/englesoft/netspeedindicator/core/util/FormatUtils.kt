@@ -9,6 +9,28 @@ import kotlin.math.pow
  */
 object FormatUtils {
 
+    // T03-BUG-019: round the way the output will be displayed, so a value
+    // that rounds up to 1024 of a unit is promoted instead of printed.
+
+    private fun roundTo(value: Double, decimals: Int): Double {
+        val scale = 10.0.pow(decimals)
+        return kotlin.math.round(value * scale) / scale
+    }
+
+    /** Group and value after rounding; group uncapped (callers cap units). */
+    private fun speedGroupAndValue(bytesPerSecond: Long): Pair<Int, Double> {
+        val group = (log10(bytesPerSecond.toDouble()) / log10(1024.0)).toInt()
+        val value = bytesPerSecond / 1024.0.pow(group.toDouble())
+        return if (roundTo(value, 1) >= 1024.0) group + 1 to value / 1024.0
+        else group to value
+    }
+
+    private fun byteDecimals(group: Int): Int = when (group) {
+        0, 1 -> 0
+        2 -> 1
+        else -> 2
+    }
+
     /**
      * Format speed (bytes per second) to human-readable string
      * @param bytesPerSecond Speed in bytes per second
@@ -19,11 +41,8 @@ object FormatUtils {
         if (bytesPerSecond < 1024) return "$bytesPerSecond B/s"
 
         val units = arrayOf("B/s", "KB/s", "MB/s", "GB/s", "TB/s")
-        val digitGroups = (log10(bytesPerSecond.toDouble()) / log10(1024.0)).toInt()
-            .coerceAtMost(units.lastIndex)
-
-        val value = bytesPerSecond / 1024.0.pow(digitGroups.toDouble())
-        return String.format(Locale.US, "%.1f %s", value, units[digitGroups])
+        val (group, value) = speedGroupAndValue(bytesPerSecond)
+        return String.format(Locale.US, "%.1f %s", value, units[group.coerceAtMost(units.lastIndex)])
     }
 
     /**
@@ -33,8 +52,7 @@ object FormatUtils {
         if (bytesPerSecond < 0) return "0"
         if (bytesPerSecond < 1024) return "$bytesPerSecond"
 
-        val digitGroups = (log10(bytesPerSecond.toDouble()) / log10(1024.0)).toInt()
-        val value = bytesPerSecond / 1024.0.pow(digitGroups.toDouble())
+        val (_, value) = speedGroupAndValue(bytesPerSecond)
         return String.format(Locale.US, "%.1f", value)
     }
 
@@ -46,9 +64,8 @@ object FormatUtils {
         if (bytesPerSecond < 1024) return "B/s"
 
         val units = arrayOf("B/s", "KB/s", "MB/s", "GB/s", "TB/s")
-        val digitGroups = (log10(bytesPerSecond.toDouble()) / log10(1024.0)).toInt()
-            .coerceAtMost(units.lastIndex)
-        return units[digitGroups]
+        val (group, _) = speedGroupAndValue(bytesPerSecond)
+        return units[group.coerceAtMost(units.lastIndex)]
     }
 
     /**
@@ -58,8 +75,12 @@ object FormatUtils {
         if (bytes <= 0L) return "0"
         if (bytes < 1024) return bytes.toString()
 
-        val digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt()
-        val value = bytes / 1024.0.pow(digitGroups.toDouble())
+        var digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt()
+        var value = bytes / 1024.0.pow(digitGroups.toDouble())
+        if (digitGroups < 5 && roundTo(value, byteDecimals(digitGroups)) >= 1024.0) {
+            digitGroups++
+            value /= 1024.0
+        }
 
         return when (digitGroups) {
             1 -> "%.0f".format(Locale.US, value)
@@ -80,6 +101,9 @@ object FormatUtils {
 
         while (value >= 1024 && index < units.lastIndex) {
             value /= 1024
+            index++
+        }
+        if (index < units.lastIndex && roundTo(value, byteDecimals(index)) >= 1024.0) {
             index++
         }
 

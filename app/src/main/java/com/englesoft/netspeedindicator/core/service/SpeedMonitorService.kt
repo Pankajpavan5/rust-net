@@ -31,13 +31,16 @@ import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.repository.SpeedRepository
 import com.englesoft.netspeedindicator.domain.repository.UsageRepository
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -73,6 +76,10 @@ class SpeedMonitorService : Service() {
         // per 5 s; the cached string is reused between reads.
         private const val SIGNAL_REFRESH_MS = 5_000L
         private const val FINAL_SAVE_TIMEOUT_MS = 2_000L
+
+        // T03-BUG-014: bound the unsaved window so a process kill loses at
+        // most this much Room-only usage.
+        private const val PERIODIC_SAVE_INTERVAL_MS = 60_000L
     }
 
     // IMP-021: the 1-line delegate use cases were inlined; the
@@ -125,24 +132,45 @@ class SpeedMonitorService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
-                    resumeMonitoringIfForeground()
+                    evaluateNetwork()
                 }
             }
         }
     }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            resumeMonitoringIfForeground()
-        }
+        override fun onAvailable(network: Network) = evaluateNetwork()
 
-        override fun onLost(network: Network) {
-            // Default-network handover fires onAvailable(new) then onLost(old)
-            // while still connected; only go idle when no default network remains.
-            if (connectivityManager.activeNetwork == null) {
-                pauseMonitoring(removeNotification = true)
-            }
+        override fun onLost(network: Network) = evaluateNetwork()
+
+        // Same default-network object can change transports without an
+        // available/lost event (T03-BUG-023).
+        override fun onCapabilitiesChanged(
+            network: Network,
+            networkCapabilities: NetworkCapabilities
+        ) = evaluateNetwork()
+    }
+
+    /**
+     * T03-BUG-023: poll only while the default network has WiFi, cellular
+     * or Ethernet (the user ruling: stop when there is no internet
+     * transport, not when the transport is merely uncountable).
+     * Handover fires available(new) then lost(old), so both branches
+     * re-evaluate instead of trusting one event.
+     */
+    private fun evaluateNetwork() {
+        if (hasInternetTransport()) {
+            resumeMonitoringIfForeground()
+        } else if (monitoringJob?.isActive == true) {
+            pauseMonitoring(removeNotification = true)
         }
+    }
+
+    private fun hasInternetTransport(): Boolean {
+        val capabilities = activeCapabilities() ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     /**
@@ -195,13 +223,13 @@ class SpeedMonitorService : Service() {
 
     // ----- Session / base usage state (guarded by stateMutex) -----
 
-    private var sessionRxBytes = 0L
-    private var sessionTxBytes = 0L
-
     private var sessionWifiRxBytes = 0L
     private var sessionWifiTxBytes = 0L
     private var sessionMobileRxBytes = 0L
     private var sessionMobileTxBytes = 0L
+
+    // T03-BUG-014: elapsedRealtime of the last periodic save (stateMutex).
+    private var lastPeriodicSaveElapsedMs = 0L
 
     // Base usage loaded from DB (primitives only; no UI/domain object graph)
     private var hasBaseUsage = false
@@ -263,7 +291,7 @@ class SpeedMonitorService : Service() {
             this, "0 B/s", null, "0 B/s",
             RustBridge.formatBytes(mobileTotal),
             RustBridge.formatBytes(wifiTotal),
-            "", "0"
+            "", "0", "B/s"
         )
         postNotification(notification, key)
     }
@@ -319,8 +347,16 @@ class SpeedMonitorService : Service() {
             "0 B",
             "0 B",
             "",
-            ""
+            "0",
+            "B/s"
         )
+        // T03-BUG-015: startForeground bypasses postNotification, so apply
+        // its visibility here and invalidate the dedupe key; otherwise the
+        // next identical tick is skipped and these zeros persist.
+        notification.visibility =
+            if (showOnLockScreen) Notification.VISIBILITY_PUBLIC
+            else Notification.VISIBILITY_SECRET
+        synchronized(notificationKeyLock) { lastNotificationKey = null }
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -350,7 +386,7 @@ class SpeedMonitorService : Service() {
         // startService() call, e.g. on Activity recreation). Respect
         // idle gates: screen-off or no-network starts resume via
         // receiver/callback.
-        if (screenOn && connectivityManager.activeNetwork != null) {
+        if (screenOn && hasInternetTransport()) {
             resumeMonitoringIfForeground()
         }
 
@@ -390,6 +426,17 @@ class SpeedMonitorService : Service() {
         trafficStateManager.beginMonitoringSession()
 
         speedRepository.observeSpeed()
+            // T03-BUG-016: a stream failure used to end monitoring until the
+            // next wake/network/start event. Retry with capped backoff; the
+            // datasource reseeds its baseline on every restart.
+            .retryWhen { cause, attempt ->
+                if (cause is CancellationException) return@retryWhen false
+                Log.e(TAG, "Speed monitoring stream failed; retrying", cause)
+                val backoffMs = (1_000L shl attempt.coerceAtMost(5L).toInt())
+                    .coerceAtMost(30_000L)
+                delay(backoffMs)
+                true
+            }
             .catch { e ->
                 Log.e(TAG, "Speed monitoring stream failed", e)
             }
@@ -413,24 +460,34 @@ class SpeedMonitorService : Service() {
 
             trafficStateManager.updateSpeed(speed)
 
-            sessionRxBytes += speed.downloadBytesPerSecond
-            sessionTxBytes += speed.uploadBytesPerSecond
+            // T03-BUG-003: the sample is a rate, so scale by the period it
+            // was measured over instead of adding one second per tick.
+            val elapsedMs = speed.sampleElapsedMs
+            fun bytesOverPeriod(bytesPerSecond: Long): Long = bytesPerSecond * elapsedMs / 1000
             when (transport) {
                 TransportKind.WIFI -> {
-                    sessionWifiRxBytes += speed.downloadBytesPerSecond
-                    sessionWifiTxBytes += speed.uploadBytesPerSecond
+                    sessionWifiRxBytes += bytesOverPeriod(speed.downloadBytesPerSecond)
+                    sessionWifiTxBytes += bytesOverPeriod(speed.uploadBytesPerSecond)
                 }
                 TransportKind.CELLULAR -> {
-                    sessionMobileRxBytes += speed.downloadBytesPerSecond
-                    sessionMobileTxBytes += speed.uploadBytesPerSecond
+                    sessionMobileRxBytes += bytesOverPeriod(speed.downloadBytesPerSecond)
+                    sessionMobileTxBytes += bytesOverPeriod(speed.uploadBytesPerSecond)
                 }
-                // Ethernet/VPN/Bluetooth/other: counted in the raw
-                // session totals only, never misbucketed as mobile.
+                // Ethernet/VPN/Bluetooth/other: no usage bucket exists, so
+                // this traffic is not counted at all (never misbucketed).
                 TransportKind.OTHER -> Unit
             }
 
-            currentUsageSnapshotLocked()
+            val snapshot = currentUsageSnapshotLocked()
                 ?: UsageInfo(date = todayStringLocked())
+            // T03-BUG-014: persist periodically, not only on pause/timeout/
+            // destroy, so a process kill cannot discard the whole session.
+            val nowElapsedMs = SystemClock.elapsedRealtime()
+            if (nowElapsedMs - lastPeriodicSaveElapsedMs >= PERIODIC_SAVE_INTERVAL_MS) {
+                lastPeriodicSaveElapsedMs = nowElapsedMs
+                usageRepository.saveUsage(snapshot)
+            }
+            snapshot
         }
 
         // 2. Update State Manager for Usage (Syncs UI)
@@ -487,8 +544,15 @@ class SpeedMonitorService : Service() {
     private suspend fun loadTodayUsageLocked() {
         // Persist delta since last load before the session reset below; without
         // usage permission Room is the only source, so resumes would discard it.
+        val oldDate = baseDate
         currentUsageSnapshotLocked()?.let { usageRepository.saveUsage(it) }
         val todayStr = todayStringLocked()
+        // T03-BUG-024: the row we just saved for a previous day is never
+        // re-synced by History (it only syncs today or missing days), so
+        // refresh it from NetworkStats now while we still know its date.
+        if (hasBaseUsage && oldDate.isNotEmpty() && oldDate != todayStr) {
+            usageRepository.getUsageByDate(oldDate)
+        }
         val loaded = usageRepository.getUsageByDate(todayStr)
         baseDate = loaded?.date ?: todayStr
         baseWifiRxBytes = loaded?.wifiRxBytes ?: 0L
@@ -496,9 +560,9 @@ class SpeedMonitorService : Service() {
         baseMobileRxBytes = loaded?.mobileRxBytes ?: 0L
         baseMobileTxBytes = loaded?.mobileTxBytes ?: 0L
         hasBaseUsage = true
+        // T03-BUG-014: the load itself saved; restart the periodic window.
+        lastPeriodicSaveElapsedMs = SystemClock.elapsedRealtime()
         // Reset session counters on load/reload
-        sessionRxBytes = 0L
-        sessionTxBytes = 0L
         sessionWifiRxBytes = 0L
         sessionWifiTxBytes = 0L
         sessionMobileRxBytes = 0L
@@ -545,11 +609,14 @@ class SpeedMonitorService : Service() {
         capabilities: NetworkCapabilities?,
         transport: TransportKind
     ): String {
+        val now = SystemClock.elapsedRealtime()
         if (transport != TransportKind.WIFI) {
             cachedSignal = ""
+            // T03-BUG-027: also clear the throttle, or a quick
+            // Wi-Fi -> cellular -> Wi-Fi flap returns the cached "".
+            lastSignalReadElapsedMs = now - SIGNAL_REFRESH_MS
             return ""
         }
-        val now = SystemClock.elapsedRealtime()
         if (now - lastSignalReadElapsedMs < SIGNAL_REFRESH_MS) {
             return cachedSignal
         }
@@ -583,7 +650,9 @@ class SpeedMonitorService : Service() {
             rssi >= -70 -> 60 + ((rssi + 70) * 2)
             rssi >= -80 -> 40 + ((rssi + 80) * 2)
             rssi >= -90 -> 20 + ((rssi + 90) * 2)
-            else -> maxOf(0, 100 + rssi)
+            // T03-BUG-026: same 2 pp/dB slope below -90 (was 100 + rssi,
+            // an 11-point jump at the -90/-91 boundary).
+            else -> 20 + ((rssi + 90) * 2)
         }.coerceIn(0, 100)
     }
 
@@ -597,7 +666,10 @@ class SpeedMonitorService : Service() {
             Intent(applicationContext, SpeedMonitorService::class.java).also {
                 it.setPackage(packageName)
             }
-        val restartServicePendingIntent = PendingIntent.getService(
+        // T03-BUG-013: the target is a foreground service (minSdk 28), so
+        // use getForegroundService; getService misdelivers it as a plain
+        // background start on Android 12+.
+        val restartServicePendingIntent = PendingIntent.getForegroundService(
             this,
             1,
             restartServiceIntent,
@@ -613,6 +685,8 @@ class SpeedMonitorService : Service() {
                     restartServicePendingIntent
                 )
             } else {
+                // No exact-alarm permission declared: accept inexact
+                // delivery. The restart is best-effort either way.
                 alarmService.setAndAllowWhileIdle(
                     AlarmManager.ELAPSED_REALTIME_WAKEUP,
                     SystemClock.elapsedRealtime() + 1000,

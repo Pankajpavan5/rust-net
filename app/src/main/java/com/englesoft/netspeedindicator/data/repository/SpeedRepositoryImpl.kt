@@ -31,11 +31,12 @@ class SpeedRepositoryImpl @Inject constructor(
             .flatMapLatest { seconds ->
                 speedDataSource.observeSpeed(intervalMs = seconds.toLong() * 1000L)
             }
-            .map { (downloadSpeed, uploadSpeed) ->
+            .map { (downloadSpeed, uploadSpeed, elapsedMs) ->
                 SpeedInfo(
                     downloadBytesPerSecond = downloadSpeed,
                     uploadBytesPerSecond = uploadSpeed,
-                    totalBytesPerSecond = downloadSpeed + uploadSpeed
+                    totalBytesPerSecond = downloadSpeed + uploadSpeed,
+                    sampleElapsedMs = elapsedMs
                 )
             }
 }

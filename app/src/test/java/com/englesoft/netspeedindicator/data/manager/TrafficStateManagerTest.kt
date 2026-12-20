@@ -107,12 +107,12 @@ class TrafficStateManagerTest {
     }
 
     @Test
-    fun `beginMonitoringSession stamps start and resets peak`() = runTest {
+    fun `beginMonitoringSession stamps start and keeps peak`() = runTest {
         val collectJob = launch { manager.isServiceRunning.collect {} }
 
         manager.updateSpeed(SpeedInfo(totalBytesPerSecond = 500L))
         manager.beginMonitoringSession()
-        assertEquals(0L, manager.peakSpeedBytesPerSecond.value)
+        assertEquals(500L, manager.peakSpeedBytesPerSecond.value)
         assertTrue(manager.monitoringStartElapsedRealtime.value > 0L)
 
         manager.endMonitoringSession()
@@ -122,7 +122,7 @@ class TrafficStateManagerTest {
     }
 
     @Test
-    fun `setServiceRunning false does not reset peak`() = runTest {
+    fun `setServiceRunning false ends the session and resets peak`() = runTest {
         val collectJob = launch { manager.isServiceRunning.collect {} }
 
         manager.setServiceRunning(true)
@@ -131,7 +131,7 @@ class TrafficStateManagerTest {
 
         manager.setServiceRunning(false)
         assertFalse(manager.isServiceRunning.value)
-        assertEquals(300L, manager.peakSpeedBytesPerSecond.value)
+        assertEquals(0L, manager.peakSpeedBytesPerSecond.value)
 
         collectJob.cancel()
     }

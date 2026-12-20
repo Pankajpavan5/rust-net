@@ -61,21 +61,34 @@ class TrafficStateManager @Inject constructor() {
         }
     }
 
+    // T03-BUG-017: active time accumulates across wake cycles; the exposed
+    // start stamp is offset by it so the existing UI formula
+    // (now - start) already shows total active session time.
+    private var accumulatedActiveMs = 0L
+
     fun setServiceRunning(isRunning: Boolean) {
         _isServiceRunning.value = isRunning
         if (!isRunning) {
+            accumulatedActiveMs = 0L
+            _peakSpeedBytesPerSecond.value = 0L
             _monitoringStartElapsedRealtime.value = 0L
         }
     }
 
-    /** Active-transition stamp: resets peak and starts the session clock. */
+    /** Active-transition stamp: starts the clock if idle; keeps the peak. */
     fun beginMonitoringSession() {
-        _peakSpeedBytesPerSecond.value = 0L
-        _monitoringStartElapsedRealtime.value = SystemClock.elapsedRealtime()
+        if (_monitoringStartElapsedRealtime.value == 0L) {
+            _monitoringStartElapsedRealtime.value =
+                SystemClock.elapsedRealtime() - accumulatedActiveMs
+        }
     }
 
-    /** Pause/stop: clears the session clock so idle time is not counted. */
+    /** Pause: banks the active segment so idle time is not counted. */
     fun endMonitoringSession() {
-        _monitoringStartElapsedRealtime.value = 0L
+        val start = _monitoringStartElapsedRealtime.value
+        if (start != 0L) {
+            accumulatedActiveMs += SystemClock.elapsedRealtime() - start
+            _monitoringStartElapsedRealtime.value = 0L
+        }
     }
 }
