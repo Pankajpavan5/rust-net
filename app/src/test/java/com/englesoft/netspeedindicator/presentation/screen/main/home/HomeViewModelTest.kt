@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.englesoft.netspeedindicator.MainDispatcherRule
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
+import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -24,13 +26,15 @@ class HomeViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private lateinit var trafficStateManager: TrafficStateManager
+    private lateinit var preferenceManager: PreferenceManager
     private lateinit var viewModel: HomeViewModel
 
     @Before
     fun setUp() {
         trafficStateManager = TrafficStateManager()
         val context = ApplicationProvider.getApplicationContext<Context>()
-        viewModel = HomeViewModel(context, trafficStateManager)
+        preferenceManager = PreferenceManager(context)
+        viewModel = HomeViewModel(context, trafficStateManager, preferenceManager)
     }
 
     @Test
@@ -74,6 +78,8 @@ class HomeViewModelTest {
         val state = viewModel.uiState.value
         assertFalse(state.showStopDialog)
         assertTrue(state.shouldFinishActivity)
+        // Testing report 4.4: explicit Stop persists service OFF.
+        assertFalse(preferenceManager.serviceEnabled.first())
 
         collectJob.cancel()
     }
@@ -111,6 +117,19 @@ class HomeViewModelTest {
         // Peak should hold the highest total seen, not the latest sample.
         assertEquals(600L, state.peakSpeed)
         assertEquals(250L, state.currentSpeed.totalBytesPerSecond)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `OnStartClick persists service enabled`() = runTest {
+        val collectJob = launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        preferenceManager.setServiceEnabled(false)
+        viewModel.onEvent(HomeUiEvent.OnStartClick)
+
+        assertTrue(preferenceManager.serviceEnabled.first())
 
         collectJob.cancel()
     }

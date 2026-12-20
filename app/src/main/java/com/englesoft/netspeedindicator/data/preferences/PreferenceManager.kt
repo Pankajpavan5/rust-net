@@ -23,6 +23,7 @@ class PreferenceManager @Inject constructor(
         const val KEY_LOCK_SCREEN_NOTIFICATION = "lock_screen_notification"
         const val KEY_SHOW_UPLOAD_SPEED = "show_upload_speed"
         const val KEY_POLLING_INTERVAL_SECONDS = "polling_interval_seconds" // 1, 2 or 3
+        const val KEY_SERVICE_ENABLED = "service_enabled"
     }
 
     // App Theme
@@ -58,6 +59,15 @@ class PreferenceManager @Inject constructor(
     // TrafficStats wakeups and notification Binder calls per minute.
     val pollingIntervalSeconds: Flow<Int> =
         getIntFlow(KEY_POLLING_INTERVAL_SECONDS, 1)
+
+    // Persistent monitoring on/off (testing report 4.4): an explicit
+    // Stop in Home sets this false so relaunch/boot do not auto-restart
+    // the service; the Home power icon turns it back on.
+    val serviceEnabled: Flow<Boolean> = getBooleanFlow(KEY_SERVICE_ENABLED, true)
+
+    fun setServiceEnabled(enabled: Boolean) {
+        sharedPreferences.edit().putBoolean(KEY_SERVICE_ENABLED, enabled).apply()
+    }
 
     fun setPollingIntervalSeconds(seconds: Int) {
         sharedPreferences.edit()

@@ -90,6 +90,17 @@ class PreferenceManagerTest {
     }
 
     @Test
+    fun `serviceEnabled defaults to true and persists`() = runTest {
+        assertTrue(preferenceManager.serviceEnabled.first())
+
+        preferenceManager.setServiceEnabled(false)
+        assertFalse(preferenceManager.serviceEnabled.first())
+
+        preferenceManager.setServiceEnabled(true)
+        assertTrue(preferenceManager.serviceEnabled.first())
+    }
+
+    @Test
     fun `showUploadSpeed default is false`() = runTest {
         assertFalse(preferenceManager.showUploadSpeed.first())
     }

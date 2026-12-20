@@ -152,6 +152,11 @@ object NotificationHelper {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle(titleText)
             .setContentText("Mobile: $mobileUsage   WiFi: $wifiUsage")
+            // Expanded shade shows the full text unwrapped (report 2.5).
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("$titleText\nMobile: $mobileUsage   WiFi: $wifiUsage")
+            )
             .setOngoing(true) // Cannot be dismissed
             .setOnlyAlertOnce(true) // No sound/vibration on updates
             .setSilent(true)

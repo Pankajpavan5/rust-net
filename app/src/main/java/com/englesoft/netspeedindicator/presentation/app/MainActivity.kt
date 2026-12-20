@@ -19,7 +19,10 @@ import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
 import com.englesoft.netspeedindicator.presentation.navigation.AppNavigation
 import com.englesoft.netspeedindicator.presentation.navigation.ScreenRoute
 import com.englesoft.netspeedindicator.presentation.theme.NetSpeedIndicatorTheme
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -41,14 +44,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Start monitoring service automatically, but only when it is
-        // not already running (IMP-013): onCreate fires on every
-        // recreation, and a redundant start rebuilds the foreground
-        // notification.
-        if (!trafficStateManager.isServiceRunning.value) {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, SpeedMonitorService::class.java)
-            )
+        // not already running (IMP-013) and the user has not explicitly
+        // stopped it (testing report 4.4: service_enabled=false keeps
+        // monitoring off across relaunches until the Home power icon
+        // turns it back on).
+        lifecycleScope.launch {
+            val enabled = preferenceManager.serviceEnabled.first()
+            if (enabled && !trafficStateManager.isServiceRunning.value) {
+                ContextCompat.startForegroundService(
+                    this@MainActivity,
+                    Intent(this@MainActivity, SpeedMonitorService::class.java)
+                )
+            }
         }
 
         // Request notification permission for Android 13+

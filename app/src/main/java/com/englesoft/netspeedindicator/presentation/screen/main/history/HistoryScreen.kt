@@ -244,7 +244,7 @@ private fun HistoryScreenContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.95f))
+                    .background(MaterialTheme.colorScheme.background) // opaque: rows must not bleed through (testing report 3.4)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
             ) {
                 Column(

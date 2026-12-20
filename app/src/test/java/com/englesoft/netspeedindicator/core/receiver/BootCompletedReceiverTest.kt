@@ -50,6 +50,18 @@ class BootCompletedReceiverTest {
     }
 
     @Test
+    fun `onReceive does not start service when monitoring was explicitly stopped`() {
+        // Testing report 4.4: persisted service_enabled=false wins over boot.
+        context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
+            .edit().putBoolean("service_enabled", false).commit()
+
+        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        val shadowApp = ShadowApplication.getInstance()
+        assertNull(shadowApp.peekNextStartedService())
+    }
+
+    @Test
     fun `onReceive does not start service on unrelated action`() {
         val intent = Intent(Intent.ACTION_VIEW)
 

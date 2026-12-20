@@ -3,10 +3,12 @@ package com.englesoft.netspeedindicator.presentation.screen.main.home
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.englesoft.netspeedindicator.core.service.SpeedMonitorService
 import com.englesoft.netspeedindicator.data.manager.TrafficStateManager
+import com.englesoft.netspeedindicator.data.preferences.PreferenceManager
 import com.englesoft.netspeedindicator.domain.model.SpeedInfo
 import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,7 +29,8 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val trafficStateManager: TrafficStateManager
+    private val trafficStateManager: TrafficStateManager,
+    private val preferenceManager: PreferenceManager
 ) : ViewModel() {
 
     private val _showStopDialog = MutableStateFlow(false)
@@ -86,13 +89,25 @@ class HomeViewModel @Inject constructor(
     fun onEvent(event: HomeUiEvent) {
         when (event) {
             HomeUiEvent.OnStopClick -> _showStopDialog.value = true
+            HomeUiEvent.OnStartClick -> startService()
             HomeUiEvent.OnDismissDialog -> _showStopDialog.value = false
             HomeUiEvent.OnConfirmStop -> stopService()
             HomeUiEvent.OnActivityFinished -> _shouldFinishActivity.value = false
         }
     }
 
+    private fun startService() {
+        preferenceManager.setServiceEnabled(true)
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, SpeedMonitorService::class.java)
+        )
+    }
+
     private fun stopService() {
+        // Persist OFF first (testing report 4.4) so relaunch/boot do
+        // not auto-restart monitoring after an explicit Stop.
+        preferenceManager.setServiceEnabled(false)
         context.stopService(Intent(context, SpeedMonitorService::class.java))
         _showStopDialog.value = false
         _shouldFinishActivity.value = true
