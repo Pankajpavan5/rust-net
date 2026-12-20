@@ -243,6 +243,8 @@ object NotificationHelper {
         val unitBaseline = valueBaseline + vBounds.bottom + spacing - uBounds.top
         canvas.drawText(unit, centerX, unitBaseline, unitPaint)
 
-        return IconCompat.createWithBitmap(bitmap)
+        // Hand out a copy: the scratch bitmap is cleared on the next draw,
+        // and the posted IconCompat may still be read by SystemUI.
+        return IconCompat.createWithBitmap(bitmap.copy(Bitmap.Config.ALPHA_8, false))
     }
 }

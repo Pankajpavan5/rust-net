@@ -39,8 +39,10 @@ class UsageRepositoryImpl @Inject constructor(
         // Try to get accurate data from NetworkStatsManager first
         val systemUsage = usageDataSource.getUsageForDate(date)
         if (systemUsage != null) {
-            // Sync with DB
-            saveUsage(systemUsage)
+            // Sync with DB, but skip the write when the row already matches.
+            if (usageDao.getByDate(date)?.toDomain() != systemUsage) {
+                saveUsage(systemUsage)
+            }
             return@withContext systemUsage
         }
 

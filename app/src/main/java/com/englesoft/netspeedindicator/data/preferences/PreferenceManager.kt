@@ -69,6 +69,10 @@ class PreferenceManager @Inject constructor(
         sharedPreferences.edit().putBoolean(KEY_SERVICE_ENABLED, enabled).apply()
     }
 
+    /** Synchronous read for callers that cannot collect [serviceEnabled]. */
+    fun isServiceEnabled(): Boolean =
+        sharedPreferences.getBoolean(KEY_SERVICE_ENABLED, true)
+
     fun setPollingIntervalSeconds(seconds: Int) {
         sharedPreferences.edit()
             .putInt(KEY_POLLING_INTERVAL_SECONDS, seconds.coerceIn(1, 3))

@@ -34,6 +34,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.catch
@@ -88,7 +89,7 @@ class SpeedMonitorService : Service() {
     @Inject
     lateinit var preferenceManager: PreferenceManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.Default + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val lifecycleMutex = Mutex()
     private val stateMutex = Mutex()
 
@@ -256,16 +257,15 @@ class SpeedMonitorService : Service() {
         // foreground; show idle zeros instead of cancelling it.
         val mobileTotal = (snapshot?.mobileRxBytes ?: 0L) + (snapshot?.mobileTxBytes ?: 0L)
         val wifiTotal = (snapshot?.wifiRxBytes ?: 0L) + (snapshot?.wifiTxBytes ?: 0L)
+        val key = listOf("idle", mobileTotal, wifiTotal, showOnLockScreen).joinToString("\u0001")
+        if (isDuplicateNotification(key)) return
         val notification = NotificationHelper.buildNotification(
             this, "0 B/s", null, "0 B/s",
             RustBridge.formatBytes(mobileTotal),
             RustBridge.formatBytes(wifiTotal),
             "", "0"
         )
-        postNotification(
-            notification,
-            listOf("idle", mobileTotal, wifiTotal, showOnLockScreen).joinToString("\u0001")
-        )
+        postNotification(notification, key)
     }
 
     // System Services
@@ -322,22 +322,25 @@ class SpeedMonitorService : Service() {
             ""
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(
-                this,
-                NotificationHelper.NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NotificationHelper.NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceCompat.startForeground(
+                    this,
+                    NotificationHelper.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                // Below 34 the manifest's specialUse type is what counts;
+                // untyped avoids requesting a type the manifest lacks.
+                startForeground(NotificationHelper.NOTIFICATION_ID, notification)
+            }
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException on a background
+            // restart (intent == null): stop cleanly instead of crashing.
+            Log.w(TAG, "Cannot enter foreground (intent=$intent); stopping", e)
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
         foregroundStarted = true
@@ -512,7 +515,7 @@ class SpeedMonitorService : Service() {
             wifiRxBytes = baseWifiRxBytes + sessionWifiRxBytes,
             wifiTxBytes = baseWifiTxBytes + sessionWifiTxBytes,
             mobileRxBytes = baseMobileRxBytes + sessionMobileRxBytes,
-            mobileTxBytes = baseMobileRxBytes + sessionMobileTxBytes
+            mobileTxBytes = baseMobileTxBytes + sessionMobileTxBytes
         )
     }
 
@@ -585,6 +588,11 @@ class SpeedMonitorService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Do not schedule a restart alarm after the user stopped monitoring.
+        if (!preferenceManager.isServiceEnabled()) {
+            super.onTaskRemoved(rootIntent)
+            return
+        }
         val restartServiceIntent =
             Intent(applicationContext, SpeedMonitorService::class.java).also {
                 it.setPackage(packageName)
