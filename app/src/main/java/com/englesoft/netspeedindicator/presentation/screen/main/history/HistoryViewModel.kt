@@ -8,16 +8,11 @@ import com.englesoft.netspeedindicator.domain.model.UsageInfo
 import com.englesoft.netspeedindicator.domain.usecase.GetMonthlyUsageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -52,10 +47,18 @@ class HistoryViewModel @Inject constructor(
     private var loadRequestId = 0
 
     val uiState: StateFlow<HistoryUiState> = combine(
-        _dailyUsage, _isLoading, _selectedMonthIndex
-    ) { dailyUsage, isLoading, selectedMonthIndex ->
+        _dailyUsage, _isLoading, _selectedMonthIndex, trafficStateManager.dailyUsage
+    ) { dailyUsage, isLoading, selectedMonthIndex, liveUsage ->
+        // T03-IMP-003: merging here means dailyUsage is collected only
+        // while uiState has subscribers (WhileSubscribed below), so the
+        // TrafficStateManager 1 Hz publisher is not pinned forever.
+        val merged = if (selectedMonthIndex in TODAY_INDICES && !isLoading) {
+            mergeLiveUsage(dailyUsage, liveUsage)
+        } else {
+            dailyUsage
+        }
         HistoryUiState(
-            dailyUsage = dailyUsage,
+            dailyUsage = merged,
             isLoading = isLoading,
             selectedMonthIndex = selectedMonthIndex
         )
@@ -63,7 +66,6 @@ class HistoryViewModel @Inject constructor(
 
     init {
         loadDailyUsage(0)
-        observeRealtimeUsage()
     }
 
     fun onEvent(event: HistoryUiEvent) {
@@ -75,31 +77,6 @@ class HistoryViewModel @Inject constructor(
     private fun selectMonth(monthsBack: Int) {
         _selectedMonthIndex.value = monthsBack
         loadDailyUsage(monthsBack)
-    }
-
-    /**
-     * Overlays the live, in-memory "today" reading onto any calendar that
-     * contains today, as it streams in (BUG-016).
-     *
-     * T03-IMP-003: only while the UI actually subscribes to [uiState].
-     * A plain collector would pin TrafficStateManager's 1 Hz publisher for
-     * the ViewModel's whole lifetime, defeating its no-subscriber skip.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun observeRealtimeUsage() {
-        viewModelScope.launch {
-            uiState.subscriptionCount
-                .map { it > 0 }
-                .distinctUntilChanged()
-                .flatMapLatest { subscribed ->
-                    if (subscribed) trafficStateManager.dailyUsage else emptyFlow()
-                }
-                .collect { liveUsage ->
-                    if (_selectedMonthIndex.value in TODAY_INDICES && !_isLoading.value) {
-                        _dailyUsage.value = mergeLiveUsage(_dailyUsage.value, liveUsage)
-                    }
-                }
-        }
     }
 
     private fun loadDailyUsage(monthsBack: Int) {
