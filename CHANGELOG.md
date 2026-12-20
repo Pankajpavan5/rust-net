@@ -2,7 +2,7 @@
 
 ## 3.0
 
-Current release: 3.0.2 (versionCode 5). The 3.x audit remediation
+Current release: 3.0.3 (versionCode 6). The 3.x audit remediation
 (BUG-001–021, IMP-001–024, plus a follow-up optimization pass) is
 documented in [CHANGELOG-v3.md](CHANGELOG-v3.md); this file keeps the
 2.0 history below.

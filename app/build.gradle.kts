@@ -16,8 +16,8 @@ android {
         applicationId = "com.englesoft.netspeedindicator"
         minSdk = 28
         targetSdk = 37
-        versionCode = 5
-        versionName = "3.0.2"
+        versionCode = 6
+        versionName = "3.0.3"
 
         // BUG-005: libnetspeed.so is only built for arm64-v8a.
         ndk {

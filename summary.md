@@ -15,7 +15,7 @@ mobile usage per day and per month.
 - Repository: https://github.com/Pankajpavan5/rust-net
 - Upstream: https://github.com/ronyaburaihan/NetSpeedIndicator (MIT)
 - Current release: see https://github.com/Pankajpavan5/rust-net/releases
-- App version: `3.0.2` / code `5`
+- App version: `3.0.3` / code `6`
 - SDK: min 28, compile/target 37, JDK 21, AGP 9.3.0, Kotlin 2.4.10
 
 ## Architecture

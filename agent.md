@@ -13,8 +13,8 @@ file.
 | Application id / namespace | `com.englesoft.netspeedindicator` |
 | Repository | `https://github.com/Pankajpavan5/rust-net` |
 | Upstream | `https://github.com/ronyaburaihan/NetSpeedIndicator` (MIT) |
-| Current app version | `versionName = "3.0.2"`, `versionCode = 5` |
-| Latest GitHub release | See the Releases page (current app version 3.0.2) |
+| Current app version | `versionName = "3.0.3"`, `versionCode = 6` |
+| Latest GitHub release | See the Releases page (current app version 3.0.3) |
 | SDK | `minSdk 28`, `compileSdk 37`, `targetSdk 37` |
 | Toolchain | AGP 9.3.0, Kotlin 2.4.10, JDK 21, Gradle wrapper |
 | Languages | Kotlin/Jetpack Compose UI + pure Rust core via JNI |
@@ -182,7 +182,7 @@ Settings helpers: `PermissionUtils` (Usage Access), `AutoStartPermissionUtils`
   `rust-net-r8-mapping`.
 - Native lib is built only for `arm64-v8a` with cargo-ndk from the bridge
   crate directory. Other ABIs will not load `RustBridge`.
-- Current release: see https://github.com/Pankajpavan5/rust-net/releases (3.0.2)
+- Current release: see https://github.com/Pankajpavan5/rust-net/releases (3.0.3)
 - Working build docs: `BUILDING.md`, `CHANGELOG.md`.
 
 ## 9. Known traps / stale docs

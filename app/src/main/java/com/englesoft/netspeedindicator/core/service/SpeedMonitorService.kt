@@ -41,6 +41,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -440,7 +441,18 @@ class SpeedMonitorService : Service() {
             .catch { e ->
                 Log.e(TAG, "Speed monitoring stream failed", e)
             }
+            // T03-BUG-030: callback-only gating can stick open — onLost may
+            // read a still-current activeNetwork (old/IMS network), after
+            // which no further callback fires even with no default network.
+            // Re-check per tick so polling stops within one interval.
+            .takeWhile { hasInternetTransport() }
             .collect { speed -> onSpeedSample(speed) }
+
+        // takeWhile ended the flow because the transport went away (the
+        // normal completion path otherwise never returns here).
+        if (!hasInternetTransport()) {
+            pauseMonitoring(removeNotification = true)
+        }
     }
 
     private suspend fun onSpeedSample(speed: SpeedInfo) {
