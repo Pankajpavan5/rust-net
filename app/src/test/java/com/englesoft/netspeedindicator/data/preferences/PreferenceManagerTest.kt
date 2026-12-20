@@ -76,7 +76,7 @@ class PreferenceManagerTest {
     }
 
     @Test
-    fun `pollingIntervalSeconds defaults to 1 and coerces to 1..3`() = runTest {
+    fun `pollingIntervalSeconds defaults to 1 and coerces into 1 to 3 range`() = runTest {
         assertEquals(1, preferenceManager.pollingIntervalSeconds.first())
 
         preferenceManager.setPollingIntervalSeconds(3)
