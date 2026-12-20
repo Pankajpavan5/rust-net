@@ -173,7 +173,9 @@ val verifyNativeLib by tasks.registering {
 }
 
 tasks.configureEach {
-    if (name == "packageDebug" || name == "packageRelease") {
+    if (name == "packageDebug" || name == "packageRelease" ||
+        name == "packageDebugBundle" || name == "packageReleaseBundle"
+    ) {
         dependsOn(verifyNativeLib)
     }
 }

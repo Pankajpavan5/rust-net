@@ -266,7 +266,9 @@ private fun SettingsScreenContent(
                         trailingContent = {
                             CustomSwitch(
                                 checked = uiState.isBatteryOptimizationDisabled,
-                                onCheckedChange = { onEvent(SettingsUiEvent.OnRequestBatteryOptimization) }
+                                onCheckedChange = { enabled ->
+                                    if (enabled) onEvent(SettingsUiEvent.OnRequestBatteryOptimization)
+                                }
                             )
                         }
                     )

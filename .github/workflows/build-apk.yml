@@ -94,7 +94,7 @@ jobs:
           # zero-caller formatDuration JNI function.
           for fn in formatBytes formatSpeed formatSpeedValue formatSpeedUnit; do
             symbol="Java_com_englesoft_netspeedindicator_core_util_RustBridge_${fn}"
-            if ! grep -q "$symbol" <<< "$SYMBOLS"; then
+            if ! grep -qw "$symbol" <<< "$SYMBOLS"; then
               echo "Missing JNI symbol: $symbol"
               exit 1
             fi
