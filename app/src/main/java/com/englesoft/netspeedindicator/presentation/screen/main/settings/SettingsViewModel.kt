@@ -31,11 +31,6 @@ class SettingsViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager
 ) : ViewModel() {
 
-    private val _pollingIntervalSeconds: StateFlow<Int> =
-        preferenceManager.pollingIntervalSeconds.stateIn(
-            viewModelScope, SharingStarted.WhileSubscribed(5000), 1
-        )
-
     private val _hasUsagePermission = MutableStateFlow(false)
     private val _isBatteryOptimizationDisabled = MutableStateFlow(false)
     private val _isAutoStartAvailable = MutableStateFlow(false)
@@ -58,7 +53,7 @@ class SettingsViewModel @Inject constructor(
         state.copy(isBatteryOptimizationDisabled = isDisabled)
     }.combine(_isAutoStartAvailable) { state, isAvailable ->
         state.copy(isAutoStartAvailable = isAvailable)
-    }.combine(_pollingIntervalSeconds) { state, seconds ->
+    }.combine(preferenceManager.pollingIntervalSeconds) { state, seconds ->
         state.copy(pollingIntervalSeconds = seconds)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
