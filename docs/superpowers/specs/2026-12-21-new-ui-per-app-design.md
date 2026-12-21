@@ -68,7 +68,9 @@ becomes "Data usage".
 ### Home ("Dashboard")
 
 - Top bar: title Dashboard, subtitle Real-time monitor, power action
-  (existing stop/start behavior), theme toggle as today.
+  (existing stop/start behavior) plus a theme-cycle icon matching the
+  mockup. Builder call (reviewer F5): `AppTopBar` gains an optional
+  second trailing icon; no theme toggle exists in the top bar today.
 - Live chip (`Live · System stats` when service running) + session
   timer (existing clock, accumulated-active semantics from T03-BUG-017).
 - Hero speed: big total speed value+unit, Peak below. Replaces
@@ -90,11 +92,16 @@ becomes "Data usage".
   `UsageRepository.getMonthlyUsage` for the months covering the window
   (reuse `GetMonthlyUsageUseCase` calendar logic trimmed to 7 days, or
   repository month query + today overlay via TrafficStateManager as
-  today). Chart total + average labels.
+  today). Chart total + average labels. Builder call: window is rolling
+  `today-6 .. today` at start-of-day in the device zone (same window for
+  the per-app query, so chart total and list total reconcile).
 - **App data usage** section: header total for the window; rows =
   app icon, label, `Wi-Fi X · Mobile Y`, right-aligned total. Tap row →
   app-detail screen. Rows loaded async on IO; icons loaded lazily per
-  row (produceState + IO), never on main thread.
+  row (produceState + IO), never on main thread. Builder calls:
+  header total = sum of shown rows (always internally consistent);
+  list reloads on screen resume / permission return; no row cap
+  (LazyColumn over all nonzero apps, sorted desc).
 - No Usage Access → section replaced by banner + grant button; chart
   still works from Room/system totals as today.
 
@@ -103,21 +110,30 @@ becomes "Data usage".
 - Back button, title "Details", info action (app-info intent).
 - App icon, name, version (PackageManager), subtitle like
   `Today (mobile data) · 716.3 MB` reflecting active filter.
-- Hourly bar chart for today (24 bars, 0/12/24 labels), from
-  `NetworkStatsManager.queryDetailsForUid` with 1-hour buckets.
-- Filter chips: Mobile data / Wi-Fi / Background data. Filter pens
-  combine: transport chip (mobile or wifi) × set chip (background on/off
-  shows background vs foreground). Builder settles exact chip semantics
-  to match subtitle + chart consistently; default = mobile data,
-  foreground+background.
+- Hourly bar chart for today (24 bars, 0/12/24 labels). Builder-check
+  correction: there is no 1-hour bucket parameter. Use
+  `queryDetailsForUidTagState(transport, null, dayStart, now, uid,
+  TAG_NONE, state)` (API 28+, = minSdk); system returns hour-sized
+  buckets and excludes the incomplete current bucket. Map each bucket
+  to its hour slot by bucket start time. Whether this approximation is
+  acceptable vs re-scoping the chart is a pending user decision (see
+  Open decisions).
+- Filter chips: Mobile data / Wi-Fi / Background data. Builder call:
+  load all transport×state combos once on open; chips filter the loaded
+  buckets in memory (no per-tap queries). Transport chip selects
+  mobile/wifi; Background chip on = background only, off =
+  foreground+background. Default = mobile data, all states.
 - Summary line: `Foreground X · Background Y` for the selected transport.
 - "View app settings" button → `ACTION_APPLICATION_DETAILS_SETTINGS`.
 - No permission / no data → empty state with grant button.
 
 ### Settings
 
-Regrouped like prototype, same underlying prefs/events:
-Appearance (Theme segmented Light/Dark/System, Dynamic color),
+Regrouped like prototype, same underlying prefs:
+Appearance (Theme segmented Light/Dark/System — builder adds a
+set-value event `OnThemeSelected(index)` in Kotlin SettingsUiEvent +
+ViewModel and the Rust `settings_model` mirror, since only cycle exists
+today; Dynamic color),
 Display notifications (Show upload speed, Show on lock screen),
 Data speed (Update interval 1s/2s/3s cycle row),
 System (Usage Access status/grant, Battery optimization, Auto-start
@@ -125,6 +141,9 @@ kept from current UI — builder keeps it, it is a real feature the
 prototype omits), Check for updates with dynamic subtitle
 `Version <versionName> · GitHub Releases` (runtime PackageInfo, no
 BuildConfig dependency), Stop monitoring dialog unchanged.
+Builder call: the Data usage top-bar power action reuses Home stop
+semantics exactly (same confirm dialog; confirm stops service and
+finishes activity as Home does today).
 
 ## Data layer
 
@@ -132,34 +151,60 @@ New domain model `PerAppUsage`:
 `uid, packageName, label, wifiBytes, mobileBytes, foregroundBytes,
 backgroundBytes` (label/package resolved in data layer; icon stays UI).
 
-In `UsageDataSource` (Android framework stays in data layer):
-- `getPerAppUsage(startMs, endMs): List<RawPerAppUsage>` — one
-  `NetworkStatsManager.querySummaryForUser` call over the window; sum
-  bucket `rx+tx` by (uid, identity type wifi/mobile). Builder verifies
-  the exact template API on SDK 37 (`NetworkTemplate` MATCH_* constants
-  vs the deprecated no-template overload) and uses whichever compiles
-  and returns per-UID buckets; exclude uid < 10_000 (system/removed/
-  tethering buckets) and zero-traffic apps.
-- `getPerAppHourly(uid, dayStartMs, endMs, set)` — per-uid details query
-  with 1-hour bucket duration for fg and bg sets.
-- Pure aggregation (bucket rows → grouped totals, sort, limit) extracted
-  as a pure function with unit tests, mirroring existing test style.
+In `UsageDataSource` (Android framework stays in data layer).
+Builder-check corrections to the first draft of this section:
+
+- `getPerAppUsage(startMs, endMs)`: there is no public per-UID summary
+  template overload (`NetworkTemplate` is hidden; the
+  `querySummaryForUser(type, subscriber, …)` form returns one aggregate
+  bucket). Correct API: `NetworkStatsManager.querySummary(TYPE_WIFI,
+  null, start, end)` and the same with `TYPE_MOBILE` — two calls
+  returning per-UID buckets (existing code already uses the sibling
+  `querySummaryForDevice` aggregate calls at UsageDataSource.kt:57-72;
+  null subscriber = default subscription, no phone permission added).
+- Grouping must partition by bucket state, not just (uid, transport):
+  foreground = buckets with `state == STATE_FOREGROUND`, background =
+  `state == STATE_DEFAULT` (not-in-foreground). Do not sum
+  `STATE_ALL` rows on top of fg/bg rows (double count); builder verifies
+  which states the summary actually returns and unit-tests the pure
+  grouping with synthetic rows for every state, then reconciles totals
+  against Android Settings on-device during manual test.
+- `getPerAppHourly(uid, dayStartMs, endMs)`: `queryDetailsForUidTagState`
+  per transport × {FOREGROUND, DEFAULT} (API 28+). No bucket-duration
+  parameter exists; buckets are system-sized.
+- Pure aggregation (bucket rows → grouped totals, sort) extracted as a
+  pure function with unit tests, mirroring existing test style.
 - Repository exposes suspend methods on IO dispatcher, following
   `UsageRepositoryImpl` patterns; empty list when permission absent.
 
 Shared UIDs: `PackageManager.getPackagesForUid` may return several
 packages; use the first as representative (label from it). Note in code.
 
+Package visibility (pending user decision): the manifest `<queries>`
+block today lists only 7 OEM packages, so label/icon/version lookup for
+other apps is filtered on targetSdk 37. Options and the unresolved-UID
+policy are an Open decision below.
+
 ## Navigation changes
 
-- `ScreenRoute` gains `data object AppDetail` — but it needs a uid
-  argument. Options for builder: (a) route with `@Serializable` data
-  class carrying uid (type-safe nav supports args), or (b) keep detail
-  inside MainScreen tab state. Preferred: (a) matches existing type-safe
-  navigation. Bottom-nav highlight uses `hasRoute` (T03-BUG-012 fix),
-  so detail correctly shows no tab selected or Data usage selected —
-  builder picks `hasRoute<History>` also true on detail if desired.
+- Builder call (reviewer-checked): `ScreenRoute` gains
+  `@Serializable data class AppDetail(val uid: Int) : ScreenRoute()`
+  (a data object cannot carry args). Hosted in the inner NavHost inside
+  `MainScreen` (bottom bar retained); outer host in `AppNavigation`
+  stays Main-only. Bottom-nav highlight: Data usage tab also selected
+  while AppDetail is shown (both `hasRoute` checks).
 - `MainScreen` bottom-nav items: History label → "Data usage".
+
+## Open decisions (user, from builder check)
+
+1. Package visibility: `QUERY_ALL_PACKAGES` permission vs `<queries>`
+   MAIN/LAUNCHER intent only vs LAUNCHER + "Unknown app" rows for
+   unresolved UIDs. Decides label/icon coverage and permission footprint.
+2. Hourly chart approximation: accept system-sized buckets mapped to
+   hour slots (current partial hour missing, total can lag Settings) vs
+   drop the hourly chart and show fg/bg totals only.
+3. Canonical mockup: confirm the uploaded `code (4).html` is the exact
+   reference to copy into this repo, or name another file.
 
 ## Testing
 
