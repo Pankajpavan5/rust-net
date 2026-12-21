@@ -115,9 +115,9 @@ becomes "Data usage".
   `queryDetailsForUidTagState(transport, null, dayStart, now, uid,
   TAG_NONE, state)` (API 28+, = minSdk); system returns hour-sized
   buckets and excludes the incomplete current bucket. Map each bucket
-  to its hour slot by bucket start time. Whether this approximation is
-  acceptable vs re-scoping the chart is a pending user decision (see
-  Open decisions).
+  to its hour slot by bucket start time. User accepted this
+  approximation (2026-12-21): latest partial hour may be blank and
+  chart totals can lag Settings.
 - Filter chips: Mobile data / Wi-Fi / Background data. Builder call:
   load all transport×state combos once on open; chips filter the loaded
   buckets in memory (no per-tap queries). Transport chip selects
@@ -180,10 +180,11 @@ Builder-check corrections to the first draft of this section:
 Shared UIDs: `PackageManager.getPackagesForUid` may return several
 packages; use the first as representative (label from it). Note in code.
 
-Package visibility (pending user decision): the manifest `<queries>`
-block today lists only 7 OEM packages, so label/icon/version lookup for
-other apps is filtered on targetSdk 37. Options and the unresolved-UID
-policy are an Open decision below.
+Package visibility (user decision 2026-12-21): add a MAIN/LAUNCHER
+`<queries>` intent filter to the manifest (the existing OEM-package
+queries stay). No `QUERY_ALL_PACKAGES` permission. UIDs whose packages
+do not resolve are skipped entirely — no Unknown rows — and the list
+header total is the sum of shown rows.
 
 ## Navigation changes
 
@@ -195,16 +196,17 @@ policy are an Open decision below.
   while AppDetail is shown (both `hasRoute` checks).
 - `MainScreen` bottom-nav items: History label → "Data usage".
 
-## Open decisions (user, from builder check)
+## Decisions recorded (user, 2026-12-21, from builder check)
 
-1. Package visibility: `QUERY_ALL_PACKAGES` permission vs `<queries>`
-   MAIN/LAUNCHER intent only vs LAUNCHER + "Unknown app" rows for
-   unresolved UIDs. Decides label/icon coverage and permission footprint.
-2. Hourly chart approximation: accept system-sized buckets mapped to
-   hour slots (current partial hour missing, total can lag Settings) vs
-   drop the hourly chart and show fg/bg totals only.
-3. Canonical mockup: confirm the uploaded `code (4).html` is the exact
-   reference to copy into this repo, or name another file.
+1. Package visibility: **`<queries>` MAIN/LAUNCHER intent only**, no
+   `QUERY_ALL_PACKAGES`. Unresolved UIDs are skipped (dropped from the
+   list; header total = sum of shown rows).
+2. Hourly chart approximation: **accepted**. System-sized buckets map
+   to hour slots; current partial hour may be missing and totals can
+   lag Android Settings slightly.
+3. Canonical mockup: **the uploaded prototype**, copied into this repo
+   at `docs/superpowers/specs/mockup-4screen-prototype.html` as the
+   build reference for colors, spacing, and layout.
 
 ## Testing
 
